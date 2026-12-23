@@ -1,0 +1,61 @@
+# Python & uv
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# 媒体资产总库与本地 SQLite 台账（体积大且含个人素材，不入 Git）
+library/
+!library/.gitkeep
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.db
+*.db-wal
+*.db-shm
+
+# 本地外部工具与 AI 模型权重（不入 Git）
+tools/
+models/
+weights/
+*.pth
+*.pt
+*.safetensors
+*.onnx
+
+# 敏感配置与凭据（严禁提交真实密钥；保留 .env.example 模板）
+.env
+.env.*
+!.env.example
+*.session
+*.session-journal
+*cookies*.txt
+*cookies*.json
+*.pem
+*.key
+
+# 日志与临时文件
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+
+# IDE 与操作系统垃圾文件
+.idea/
+.vs/
+.vscode/*
+!.vscode/settings.json
+*.code-workspace
+.DS_Store
+Thumbs.db
+desktop.ini

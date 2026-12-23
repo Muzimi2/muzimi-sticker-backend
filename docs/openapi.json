@@ -1,0 +1,5019 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Muzimi2 Telegram Sticker Pipeline API",
+    "description": "Pure REST + SSE + HTTP Range backend for the @muzimi2 Telegram video sticker production, review, AI copy revision, and Bot-assisted publishing pipeline.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/v1/health": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Public liveness check",
+        "description": "Public unauthenticated liveness endpoint for load balancers and client discovery.",
+        "operationId": "health_check_api_v1_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/status": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Authenticated backend status",
+        "description": "Return catalog/draft/job counts, GPU lock state, and capability flags (zero secrets).",
+        "operationId": "backend_status_api_v1_status_get",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/collect/upload": {
+      "post": {
+        "tags": [
+          "jobs",
+          "pipeline"
+        ],
+        "summary": "Upload GIF/image files or ZIP bundles directly into Stage 1 (collect)",
+        "description": "Ingest user-uploaded GIF/image files or ZIP bundles into the sticker library and catalog.",
+        "operationId": "upload_collect_files_api_v1_pipeline_collect_upload_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_collect_files_api_v1_pipeline_collect_upload_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectUploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/collect/{action}": {
+      "post": {
+        "tags": [
+          "jobs",
+          "pipeline"
+        ],
+        "summary": "Trigger a Stage 1 (collect) async job",
+        "operationId": "trigger_collect_api_v1_pipeline_collect__action__post",
+        "parameters": [
+          {
+            "name": "action",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "fetch-metadata",
+                "download",
+                "organize",
+                "classify-haruya"
+              ],
+              "type": "string",
+              "title": "Action"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineCollectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAcceptedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/convert": {
+      "post": {
+        "tags": [
+          "jobs",
+          "pipeline"
+        ],
+        "summary": "Trigger a Stage 2 (convert) WebM batch job",
+        "operationId": "trigger_convert_api_v1_pipeline_convert_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineConvertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAcceptedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/tag": {
+      "post": {
+        "tags": [
+          "jobs",
+          "pipeline"
+        ],
+        "summary": "Trigger a Stage 3a (tag) AI tagging or Haruya GT restore job",
+        "operationId": "trigger_tag_api_v1_pipeline_tag_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineTagRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAcceptedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/pack/plan": {
+      "post": {
+        "tags": [
+          "jobs",
+          "pipeline"
+        ],
+        "summary": "Trigger a Stage 3b (pack) planning & manifest generation job",
+        "operationId": "trigger_pack_plan_api_v1_pipeline_pack_plan_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelinePackPlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAcceptedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/pipeline/draft/build": {
+      "post": {
+        "tags": [
+          "jobs",
+          "pipeline"
+        ],
+        "summary": "Trigger a Stage 4 (draft) preview grid & post draft build job",
+        "operationId": "trigger_draft_build_api_v1_pipeline_draft_build_post",
+        "parameters": [
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PipelineDraftBuildRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAcceptedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "tags": [
+          "jobs",
+          "pipeline"
+        ],
+        "summary": "List async jobs",
+        "operationId": "list_jobs_api_v1_jobs_get",
+        "parameters": [
+          {
+            "name": "stage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Stage"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}": {
+      "get": {
+        "tags": [
+          "jobs",
+          "pipeline"
+        ],
+        "summary": "Get job status and result",
+        "operationId": "get_job_api_v1_jobs__job_id__get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/events": {
+      "get": {
+        "tags": [
+          "jobs",
+          "pipeline"
+        ],
+        "summary": "Stream job progress and lifecycle events via SSE",
+        "operationId": "stream_job_events_api_v1_jobs__job_id__events_get",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "last_event_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last Event Id"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{job_id}/cancel": {
+      "post": {
+        "tags": [
+          "jobs",
+          "pipeline"
+        ],
+        "summary": "Cancel a queued or running job",
+        "operationId": "cancel_job_api_v1_jobs__job_id__cancel_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCancelResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media/drafts/{draft_key}/{asset}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Stream a draft preview asset (mp4, png, or post_draft.md) with Range support",
+        "operationId": "get_draft_media_api_v1_media_drafts__draft_key___asset__get",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "asset",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "preview_grid.mp4",
+                "preview_grid.png",
+                "post_draft.md"
+              ],
+              "type": "string",
+              "title": "Asset"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/media/stickers/{sticker_id}": {
+      "get": {
+        "tags": [
+          "media"
+        ],
+        "summary": "Stream a sticker media file (webm, raw gif, or keyframe strip) with Range support",
+        "operationId": "get_sticker_media_api_v1_media_stickers__sticker_id__get",
+        "parameters": [
+          {
+            "name": "sticker_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Sticker Id"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "webm",
+                "raw",
+                "keyframe"
+              ],
+              "type": "string",
+              "default": "webm",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts": {
+      "get": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "List channel post drafts",
+        "operationId": "list_drafts_api_v1_drafts_get",
+        "parameters": [
+          {
+            "name": "artist",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Artist"
+            }
+          },
+          {
+            "name": "character",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Character"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "is_stale",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Is Stale"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts/{draft_key}": {
+      "get": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "Get draft detail, copy, media URLs, and history",
+        "operationId": "get_draft_detail_api_v1_drafts__draft_key__get",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts/{draft_key}/submit": {
+      "post": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "Submit a draft for human review",
+        "operationId": "submit_draft_api_v1_drafts__draft_key__submit_post",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftSubmitRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftSubmitResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts/{draft_key}/reject": {
+      "post": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "Reject a draft with feedback and optional auto-revise",
+        "operationId": "reject_draft_api_v1_drafts__draft_key__reject_post",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftRejectRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftRejectResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts/{draft_key}/copy": {
+      "put": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "Directly update a draft's Telegram HTML copy",
+        "operationId": "update_draft_copy_api_v1_drafts__draft_key__copy_put",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftCopyUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftCopyUpdateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts/{draft_key}/revise-copy": {
+      "post": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "Run AI-assisted copy revision",
+        "operationId": "revise_draft_copy_api_v1_drafts__draft_key__revise_copy_post",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftAIReviseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftAIReviseResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts/{draft_key}/rebuild-preview": {
+      "post": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "Enqueue a single-draft preview grid rebuild job",
+        "operationId": "rebuild_draft_preview_api_v1_drafts__draft_key__rebuild_preview_post",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftRebuildPreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobAcceptedResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts/{draft_key}/revisions": {
+      "get": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "List copy/config revisions for a draft",
+        "operationId": "list_draft_revisions_api_v1_drafts__draft_key__revisions_get",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts/{draft_key}/events": {
+      "get": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "List review/publish audit events for a draft",
+        "operationId": "list_draft_events_api_v1_drafts__draft_key__events_get",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewEventListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts/{draft_key}/revisions/{revision_id}/restore": {
+      "post": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "Restore an earlier draft copy revision",
+        "operationId": "restore_draft_revision_api_v1_drafts__draft_key__revisions__revision_id__restore_post",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "revision_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Revision Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevisionRestoreResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/drafts/{draft_key}/publish": {
+      "post": {
+        "tags": [
+          "drafts"
+        ],
+        "summary": "Dry-run validate or publish a draft to Telegram channel (requires execute=true & confirm=true)",
+        "operationId": "publish_draft_api_v1_drafts__draft_key__publish_post",
+        "parameters": [
+          {
+            "name": "draft_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Draft Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftPublishRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftPublishResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/packs": {
+      "get": {
+        "tags": [
+          "packs",
+          "stickers"
+        ],
+        "summary": "List planned and synced Telegram sticker packs",
+        "operationId": "list_packs_api_v1_packs_get",
+        "parameters": [
+          {
+            "name": "artist",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Artist"
+            }
+          },
+          {
+            "name": "character",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Character"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/packs/export/csv": {
+      "get": {
+        "tags": [
+          "packs",
+          "stickers"
+        ],
+        "summary": "Export pack index and Telegram links as UTF-8 CSV",
+        "operationId": "export_packs_csv_api_v1_packs_export_csv_get",
+        "parameters": [
+          {
+            "name": "artist",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Artist"
+            }
+          },
+          {
+            "name": "character",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Character"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/csv": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/packs/{pack_id}": {
+      "get": {
+        "tags": [
+          "packs",
+          "stickers"
+        ],
+        "summary": "Get detailed pack manifest and remote sync state",
+        "operationId": "get_pack_detail_api_v1_packs__pack_id__get",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/packs/{pack_id}/items": {
+      "patch": {
+        "tags": [
+          "packs",
+          "stickers"
+        ],
+        "summary": "Edit pack title, cover, item order, and tags",
+        "operationId": "patch_pack_items_api_v1_packs__pack_id__items_patch",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PackItemsPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackItemsPatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/packs/{pack_id}/sync": {
+      "post": {
+        "tags": [
+          "packs",
+          "stickers"
+        ],
+        "summary": "Dry-run validate or enqueue Telegram Bot API pack sync (requires execute=true & confirm=true)",
+        "operationId": "sync_pack_api_v1_packs__pack_id__sync_post",
+        "parameters": [
+          {
+            "name": "pack_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Pack Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PackSyncRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackSyncResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stickers": {
+      "get": {
+        "tags": [
+          "packs",
+          "stickers"
+        ],
+        "summary": "List catalog stickers and tag review status",
+        "operationId": "list_stickers_api_v1_stickers_get",
+        "parameters": [
+          {
+            "name": "artist",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Artist"
+            }
+          },
+          {
+            "name": "character",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Character"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "name": "reviewed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reviewed"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StickerListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/stickers/{item_key}/tags": {
+      "patch": {
+        "tags": [
+          "packs",
+          "stickers"
+        ],
+        "summary": "Update tags for a single sticker item",
+        "operationId": "patch_sticker_tags_api_v1_stickers__item_key__tags_patch",
+        "parameters": [
+          {
+            "name": "item_key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Item Key"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StickerTagPatchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StickerTagPatchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Body_upload_collect_files_api_v1_pipeline_collect_upload_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "type": "string",
+              "format": "binary",
+              "contentMediaType": "application/octet-stream"
+            },
+            "type": "array",
+            "title": "Files",
+            "description": "GIF, WebP, PNG, JPG, APNG, or ZIP archive(s)"
+          },
+          "artist": {
+            "type": "string",
+            "title": "Artist",
+            "default": "manual"
+          },
+          "character": {
+            "type": "string",
+            "title": "Character",
+            "default": "general"
+          },
+          "work": {
+            "type": "string",
+            "title": "Work",
+            "default": "custom"
+          },
+          "work_minor": {
+            "type": "string",
+            "title": "Work Minor",
+            "default": "uploads"
+          },
+          "work_major": {
+            "type": "string",
+            "title": "Work Major",
+            "default": "custom"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": ""
+          },
+          "collection_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection Name"
+          },
+          "keep_duplicates": {
+            "type": "boolean",
+            "title": "Keep Duplicates",
+            "default": false
+          },
+          "auto_convert": {
+            "type": "boolean",
+            "title": "Auto Convert",
+            "default": false
+          },
+          "upscale": {
+            "type": "string",
+            "title": "Upscale",
+            "default": "none"
+          },
+          "antiflicker": {
+            "type": "string",
+            "title": "Antiflicker",
+            "default": "none"
+          }
+        },
+        "type": "object",
+        "required": [
+          "files"
+        ],
+        "title": "Body_upload_collect_files_api_v1_pipeline_collect_upload_post"
+      },
+      "CollectUploadItemOut": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "organized",
+              "duplicate_skipped",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "sticker_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sticker Id"
+          },
+          "duplicate_of_sticker_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duplicate Of Sticker Id"
+          },
+          "local_path": {
+            "type": "string",
+            "title": "Local Path",
+            "default": ""
+          },
+          "media_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Url"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256",
+            "default": ""
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width",
+            "default": 0
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height",
+            "default": 0
+          },
+          "is_animated": {
+            "type": "boolean",
+            "title": "Is Animated",
+            "default": false
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "status"
+        ],
+        "title": "CollectUploadItemOut",
+        "description": "Per-file ingestion result returned by `POST /api/v1/pipeline/collect/upload`."
+      },
+      "CollectUploadResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "uploaded_count": {
+            "type": "integer",
+            "title": "Uploaded Count",
+            "default": 0
+          },
+          "duplicate_count": {
+            "type": "integer",
+            "title": "Duplicate Count",
+            "default": 0
+          },
+          "failed_count": {
+            "type": "integer",
+            "title": "Failed Count",
+            "default": 0
+          },
+          "sticker_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Sticker Ids"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CollectUploadItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "convert_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "CollectUploadResponse",
+        "description": "Summary response for direct GIF/image/ZIP sticker uploads."
+      },
+      "DraftAIReviseRequest": {
+        "properties": {
+          "feedback": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Feedback"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "apply": {
+            "type": "boolean",
+            "title": "Apply",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "feedback"
+        ],
+        "title": "DraftAIReviseRequest",
+        "description": "Request AI-assisted copy revision based on user feedback."
+      },
+      "DraftAIReviseResponse": {
+        "properties": {
+          "draft_key": {
+            "type": "string",
+            "title": "Draft Key"
+          },
+          "original_html": {
+            "type": "string",
+            "title": "Original Html"
+          },
+          "proposed_html": {
+            "type": "string",
+            "title": "Proposed Html"
+          },
+          "diff_summary": {
+            "type": "string",
+            "title": "Diff Summary"
+          },
+          "applied": {
+            "type": "boolean",
+            "title": "Applied"
+          },
+          "model_used": {
+            "type": "string",
+            "title": "Model Used",
+            "default": ""
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewEventOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft_key",
+          "original_html",
+          "proposed_html",
+          "diff_summary",
+          "applied"
+        ],
+        "title": "DraftAIReviseResponse",
+        "description": "Result of an AI copy revision (either previewed or applied)."
+      },
+      "DraftCopyUpdateRequest": {
+        "properties": {
+          "telegram_html": {
+            "type": "string",
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Telegram Html"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "telegram_html"
+        ],
+        "title": "DraftCopyUpdateRequest",
+        "description": "Direct manual edit of a draft's Telegram HTML copy."
+      },
+      "DraftCopyUpdateResponse": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/DraftSummary"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DraftRevisionOut"
+          },
+          "event": {
+            "$ref": "#/components/schemas/ReviewEventOut"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft",
+          "revision",
+          "event"
+        ],
+        "title": "DraftCopyUpdateResponse",
+        "description": "Result of saving a manual Telegram HTML copy edit."
+      },
+      "DraftDetailResponse": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/DraftSummary"
+          },
+          "telegram_html": {
+            "type": "string",
+            "title": "Telegram Html",
+            "default": ""
+          },
+          "preview_config": {
+            "$ref": "#/components/schemas/PreviewConfig"
+          },
+          "version_breakdown": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Version Breakdown"
+          },
+          "linked_packs": {
+            "items": {
+              "$ref": "#/components/schemas/DraftLinkedPack"
+            },
+            "type": "array",
+            "title": "Linked Packs"
+          },
+          "recent_events": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewEventOut"
+            },
+            "type": "array",
+            "title": "Recent Events"
+          },
+          "recent_revisions": {
+            "items": {
+              "$ref": "#/components/schemas/DraftRevisionOut"
+            },
+            "type": "array",
+            "title": "Recent Revisions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft"
+        ],
+        "title": "DraftDetailResponse",
+        "description": "Complete detail payload for `GET /api/v1/drafts/{draft_key}`."
+      },
+      "DraftLinkedPack": {
+        "properties": {
+          "pack_name": {
+            "type": "string",
+            "title": "Pack Name"
+          },
+          "pack_title": {
+            "type": "string",
+            "title": "Pack Title",
+            "default": ""
+          },
+          "pack_url": {
+            "type": "string",
+            "title": "Pack Url",
+            "default": ""
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "draft"
+          },
+          "sticker_count": {
+            "type": "integer",
+            "title": "Sticker Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "pack_name"
+        ],
+        "title": "DraftLinkedPack",
+        "description": "Compact pack metadata linked to a draft."
+      },
+      "DraftListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DraftSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "default": 50
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "DraftListResponse",
+        "description": "Filtered list of drafts."
+      },
+      "DraftMediaUrls": {
+        "properties": {
+          "animated_grid_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Animated Grid Url"
+          },
+          "static_grid_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Static Grid Url"
+          },
+          "post_draft_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Draft Url"
+          }
+        },
+        "type": "object",
+        "title": "DraftMediaUrls",
+        "description": "Relative API URLs for streaming draft preview assets."
+      },
+      "DraftPublishRequest": {
+        "properties": {
+          "execute": {
+            "type": "boolean",
+            "title": "Execute",
+            "default": false
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "default": false
+          },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "animated",
+              "static",
+              "text"
+            ],
+            "title": "Media Type",
+            "default": "animated"
+          },
+          "channel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel Id"
+          },
+          "disable_notification": {
+            "type": "boolean",
+            "title": "Disable Notification",
+            "default": false
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "DraftPublishRequest",
+        "description": "Channel publishing request (defaults to dry-run; live write requires execute=true AND confirm=true)."
+      },
+      "DraftPublishResponse": {
+        "properties": {
+          "draft_key": {
+            "type": "string",
+            "title": "Draft Key"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "executed": {
+            "type": "boolean",
+            "title": "Executed"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "channel_id": {
+            "type": "string",
+            "title": "Channel Id"
+          },
+          "media_type": {
+            "type": "string",
+            "enum": [
+              "animated",
+              "static",
+              "text"
+            ],
+            "title": "Media Type"
+          },
+          "telegram_html": {
+            "type": "string",
+            "title": "Telegram Html",
+            "default": ""
+          },
+          "media_paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Media Paths"
+          },
+          "message_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Message Ids"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "error_msg": {
+            "type": "string",
+            "title": "Error Msg",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft_key",
+          "dry_run",
+          "executed",
+          "status",
+          "channel_id",
+          "media_type"
+        ],
+        "title": "DraftPublishResponse",
+        "description": "Result of dry-run validation or live Bot API channel publication."
+      },
+      "DraftRebuildPreviewRequest": {
+        "properties": {
+          "max_tiles": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 50.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tiles"
+          },
+          "fps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 30.0,
+                "minimum": 5.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fps"
+          },
+          "duration_s": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10.0,
+                "minimum": 0.5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration S"
+          },
+          "pinned_item_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned Item Keys"
+          },
+          "excluded_item_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Item Keys"
+          },
+          "with_animated": {
+            "type": "boolean",
+            "title": "With Animated",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "DraftRebuildPreviewRequest",
+        "description": "Parameters for rebuilding a single draft's preview grid."
+      },
+      "DraftRejectRequest": {
+        "properties": {
+          "feedback": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Feedback"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "copy",
+              "preview",
+              "pack_items",
+              "tags",
+              "full"
+            ],
+            "title": "Scope",
+            "default": "copy"
+          },
+          "auto_revise": {
+            "type": "boolean",
+            "title": "Auto Revise",
+            "default": false
+          },
+          "preview_config": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreviewConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "feedback"
+        ],
+        "title": "DraftRejectRequest",
+        "description": "Request to reject a draft with feedback and optional auto-revision."
+      },
+      "DraftRejectResponse": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/DraftSummary"
+          },
+          "event": {
+            "$ref": "#/components/schemas/ReviewEventOut"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftRevisionOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft",
+          "event"
+        ],
+        "title": "DraftRejectResponse",
+        "description": "Response after rejecting a draft (optionally with an AI revision or preview rebuild job)."
+      },
+      "DraftRevisionOut": {
+        "properties": {
+          "revision_id": {
+            "type": "integer",
+            "title": "Revision Id"
+          },
+          "draft_key": {
+            "type": "string",
+            "title": "Draft Key"
+          },
+          "revision_no": {
+            "type": "integer",
+            "title": "Revision No"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "feedback": {
+            "type": "string",
+            "title": "Feedback",
+            "default": ""
+          },
+          "telegram_html": {
+            "type": "string",
+            "title": "Telegram Html"
+          },
+          "preview_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Preview Config"
+          },
+          "model_used": {
+            "type": "string",
+            "title": "Model Used",
+            "default": ""
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision_id",
+          "draft_key",
+          "revision_no",
+          "source",
+          "telegram_html"
+        ],
+        "title": "DraftRevisionOut",
+        "description": "Versioned snapshot of draft Telegram HTML and preview config."
+      },
+      "DraftSubmitRequest": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "DraftSubmitRequest",
+        "description": "Optional note when submitting a draft for human review."
+      },
+      "DraftSubmitResponse": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/DraftSummary"
+          },
+          "event": {
+            "$ref": "#/components/schemas/ReviewEventOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft",
+          "event"
+        ],
+        "title": "DraftSubmitResponse",
+        "description": "Response returned after transitioning a draft to `pending_review`."
+      },
+      "DraftSummary": {
+        "properties": {
+          "draft_key": {
+            "type": "string",
+            "title": "Draft Key"
+          },
+          "character_name": {
+            "type": "string",
+            "title": "Character Name",
+            "default": ""
+          },
+          "artist_name": {
+            "type": "string",
+            "title": "Artist Name",
+            "default": ""
+          },
+          "variant": {
+            "type": "string",
+            "title": "Variant",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "pending_review",
+              "rejected",
+              "revising",
+              "published",
+              "failed"
+            ],
+            "title": "Status",
+            "default": "draft"
+          },
+          "is_stale": {
+            "type": "boolean",
+            "title": "Is Stale",
+            "default": false
+          },
+          "stale_reason": {
+            "type": "string",
+            "title": "Stale Reason",
+            "default": ""
+          },
+          "sticker_count": {
+            "type": "integer",
+            "title": "Sticker Count",
+            "default": 0
+          },
+          "pack_names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pack Names"
+          },
+          "pack_urls": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pack Urls"
+          },
+          "revision_count": {
+            "type": "integer",
+            "title": "Revision Count",
+            "default": 0
+          },
+          "current_revision_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Revision Id"
+          },
+          "last_feedback": {
+            "type": "string",
+            "title": "Last Feedback",
+            "default": ""
+          },
+          "review_note": {
+            "type": "string",
+            "title": "Review Note",
+            "default": ""
+          },
+          "media_urls": {
+            "$ref": "#/components/schemas/DraftMediaUrls"
+          },
+          "channel_id": {
+            "type": "string",
+            "title": "Channel Id",
+            "default": "@muzimi2"
+          },
+          "tg_message_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Tg Message Ids"
+          },
+          "error_msg": {
+            "type": "string",
+            "title": "Error Msg",
+            "default": ""
+          },
+          "published_at": {
+            "type": "string",
+            "title": "Published At",
+            "default": ""
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft_key",
+          "title"
+        ],
+        "title": "DraftSummary",
+        "description": "Summary representation of a `channel_posts` draft."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "default": "ok"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service",
+            "default": "muzimi2-sticker-backend"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": "0.1.0"
+          }
+        },
+        "type": "object",
+        "title": "HealthResponse",
+        "description": "Public liveness response for `GET /api/v1/health`."
+      },
+      "JobAcceptedResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "default": "queued"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "requires_gpu": {
+            "type": "boolean",
+            "title": "Requires Gpu",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "stage",
+          "action"
+        ],
+        "title": "JobAcceptedResponse",
+        "description": "HTTP 202 acknowledgement returned when an async job is queued."
+      },
+      "JobCancelResponse": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status"
+          },
+          "cancelled": {
+            "type": "boolean",
+            "title": "Cancelled"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "cancelled",
+          "message"
+        ],
+        "title": "JobCancelResponse",
+        "description": "Result of requesting job cancellation."
+      },
+      "JobListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/JobOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "JobListResponse",
+        "description": "Paginated list of jobs."
+      },
+      "JobOut": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "title": "Job Id"
+          },
+          "stage": {
+            "type": "string",
+            "title": "Stage"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "requires_gpu": {
+            "type": "boolean",
+            "title": "Requires Gpu",
+            "default": false
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "default": "queued"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params"
+          },
+          "progress_current": {
+            "type": "integer",
+            "title": "Progress Current",
+            "default": 0
+          },
+          "progress_total": {
+            "type": "integer",
+            "title": "Progress Total",
+            "default": 0
+          },
+          "progress_message": {
+            "type": "string",
+            "title": "Progress Message",
+            "default": ""
+          },
+          "result": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Result"
+          },
+          "error_msg": {
+            "type": "string",
+            "title": "Error Msg",
+            "default": ""
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "default": ""
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At",
+            "default": ""
+          },
+          "finished_at": {
+            "type": "string",
+            "title": "Finished At",
+            "default": ""
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "job_id",
+          "stage",
+          "action"
+        ],
+        "title": "JobOut",
+        "description": "Persistent async job record."
+      },
+      "PackDetailResponse": {
+        "properties": {
+          "pack": {
+            "$ref": "#/components/schemas/PackSummary"
+          },
+          "cover_item_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Item Key"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PackItemOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "remote_pack": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remote Pack"
+          },
+          "manifest_metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Manifest Metadata"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pack"
+        ],
+        "title": "PackDetailResponse",
+        "description": "Detailed manifest + remote Bot API state for a pack."
+      },
+      "PackItemOut": {
+        "properties": {
+          "item_key": {
+            "type": "string",
+            "title": "Item Key"
+          },
+          "sticker_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sticker Id"
+          },
+          "order": {
+            "type": "integer",
+            "title": "Order",
+            "default": 0
+          },
+          "webm_path": {
+            "type": "string",
+            "title": "Webm Path",
+            "default": ""
+          },
+          "media_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Media Url"
+          },
+          "emoji_list": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Emoji List"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keywords"
+          },
+          "caption": {
+            "type": "string",
+            "title": "Caption",
+            "default": ""
+          },
+          "reviewed": {
+            "type": "boolean",
+            "title": "Reviewed",
+            "default": false
+          },
+          "excluded": {
+            "type": "boolean",
+            "title": "Excluded",
+            "default": false
+          },
+          "ai_emoji_list": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ai Emoji List"
+          },
+          "ai_keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ai Keywords"
+          },
+          "ai_caption": {
+            "type": "string",
+            "title": "Ai Caption",
+            "default": ""
+          },
+          "remote_status": {
+            "type": "string",
+            "title": "Remote Status",
+            "default": "pending"
+          },
+          "tg_file_id": {
+            "type": "string",
+            "title": "Tg File Id",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_key"
+        ],
+        "title": "PackItemOut",
+        "description": "Single sticker item inside a pack manifest merged with remote sync state."
+      },
+      "PackItemPatch": {
+        "properties": {
+          "item_key": {
+            "type": "string",
+            "title": "Item Key"
+          },
+          "order": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order"
+          },
+          "emoji_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji List"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "reviewed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed"
+          },
+          "excluded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_key"
+        ],
+        "title": "PackItemPatch",
+        "description": "Partial update to an individual pack item."
+      },
+      "PackItemsPatchRequest": {
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "cover_item_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Item Key"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PackItemPatch"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "title": "PackItemsPatchRequest",
+        "description": "Batch patch for pack title, cover item, item ordering, and per-item tags."
+      },
+      "PackItemsPatchResponse": {
+        "properties": {
+          "pack": {
+            "$ref": "#/components/schemas/PackSummary"
+          },
+          "updated_count": {
+            "type": "integer",
+            "title": "Updated Count",
+            "default": 0
+          },
+          "stale_draft_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stale Draft Keys"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pack"
+        ],
+        "title": "PackItemsPatchResponse",
+        "description": "Result of patching pack items and cascading draft stale invalidation."
+      },
+      "PackListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PackSummary"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "PackListResponse",
+        "description": "Filtered list of packs."
+      },
+      "PackSummary": {
+        "properties": {
+          "pack_id": {
+            "type": "string",
+            "title": "Pack Id"
+          },
+          "base_slug": {
+            "type": "string",
+            "title": "Base Slug",
+            "default": ""
+          },
+          "short_name": {
+            "type": "string",
+            "title": "Short Name",
+            "default": ""
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "pack_url": {
+            "type": "string",
+            "title": "Pack Url",
+            "default": ""
+          },
+          "artist_name": {
+            "type": "string",
+            "title": "Artist Name",
+            "default": ""
+          },
+          "character_name": {
+            "type": "string",
+            "title": "Character Name",
+            "default": ""
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Versions"
+          },
+          "volume_index": {
+            "type": "integer",
+            "title": "Volume Index",
+            "default": 1
+          },
+          "total_volumes": {
+            "type": "integer",
+            "title": "Total Volumes",
+            "default": 1
+          },
+          "sticker_count": {
+            "type": "integer",
+            "title": "Sticker Count",
+            "default": 0
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "draft"
+          },
+          "manifest_path": {
+            "type": "string",
+            "title": "Manifest Path",
+            "default": ""
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "pack_id",
+          "title"
+        ],
+        "title": "PackSummary",
+        "description": "Summary of a planned or synced Telegram sticker pack."
+      },
+      "PackSyncRequest": {
+        "properties": {
+          "execute": {
+            "type": "boolean",
+            "title": "Execute",
+            "default": false
+          },
+          "confirm": {
+            "type": "boolean",
+            "title": "Confirm",
+            "default": false
+          },
+          "sync_updates": {
+            "type": "boolean",
+            "title": "Sync Updates",
+            "default": true
+          },
+          "upload_thumbnail": {
+            "type": "boolean",
+            "title": "Upload Thumbnail",
+            "default": false
+          },
+          "require_reviewed": {
+            "type": "boolean",
+            "title": "Require Reviewed",
+            "default": false
+          },
+          "skip_ffprobe": {
+            "type": "boolean",
+            "title": "Skip Ffprobe",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PackSyncRequest",
+        "description": "Telegram Bot API pack sync request (defaults to dry-run; live write requires execute=true AND confirm=true)."
+      },
+      "PackSyncResponse": {
+        "properties": {
+          "pack_id": {
+            "type": "string",
+            "title": "Pack Id"
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "executed": {
+            "type": "boolean",
+            "title": "Executed"
+          },
+          "valid": {
+            "type": "boolean",
+            "title": "Valid",
+            "default": true
+          },
+          "summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Summary"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "pack_id",
+          "dry_run",
+          "executed"
+        ],
+        "title": "PackSyncResponse",
+        "description": "Result of dry-run pack validation or enqueued live sync job."
+      },
+      "PipelineCollectRequest": {
+        "properties": {
+          "artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          },
+          "character": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          },
+          "extra_args": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Extra Args"
+          }
+        },
+        "type": "object",
+        "title": "PipelineCollectRequest",
+        "description": "Parameters for Stage 1 (`collect`) async actions."
+      },
+      "PipelineConvertRequest": {
+        "properties": {
+          "artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          },
+          "character": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character"
+          },
+          "versions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versions"
+          },
+          "exclude_versions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exclude Versions"
+          },
+          "sticker_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sticker Ids"
+          },
+          "upscale": {
+            "type": "string",
+            "title": "Upscale",
+            "default": "none"
+          },
+          "antiflicker": {
+            "type": "string",
+            "title": "Antiflicker",
+            "default": "none"
+          },
+          "alpha_mode": {
+            "type": "string",
+            "title": "Alpha Mode",
+            "default": "lanczos"
+          },
+          "workers": {
+            "type": "integer",
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Workers",
+            "default": 4
+          },
+          "cpu_used": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Cpu Used",
+            "default": 2
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          },
+          "retry_failed": {
+            "type": "boolean",
+            "title": "Retry Failed",
+            "default": false
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PipelineConvertRequest",
+        "description": "Parameters for Stage 2 (`convert`) WebM conversion & optional GPU upscaling."
+      },
+      "PipelineDraftBuildRequest": {
+        "properties": {
+          "artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          },
+          "character": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character"
+          },
+          "versions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versions"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode",
+            "default": "per-pack"
+          },
+          "max_tiles": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max Tiles",
+            "default": 20
+          },
+          "with_animated": {
+            "type": "boolean",
+            "title": "With Animated",
+            "default": true
+          },
+          "animated_fps": {
+            "type": "integer",
+            "maximum": 30.0,
+            "minimum": 5.0,
+            "title": "Animated Fps",
+            "default": 15
+          },
+          "animated_duration_s": {
+            "type": "number",
+            "maximum": 10.0,
+            "minimum": 0.5,
+            "title": "Animated Duration S",
+            "default": 3.0
+          },
+          "clean_stale": {
+            "type": "boolean",
+            "title": "Clean Stale",
+            "default": false
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PipelineDraftBuildRequest",
+        "description": "Parameters for Stage 4 (`draft`) preview grids and channel post drafts."
+      },
+      "PipelinePackPlanRequest": {
+        "properties": {
+          "artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          },
+          "character": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character"
+          },
+          "versions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versions"
+          },
+          "work_minor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Work Minor"
+          },
+          "auto_tag": {
+            "type": "boolean",
+            "title": "Auto Tag",
+            "default": false
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "default": "local"
+          },
+          "clean_stale": {
+            "type": "boolean",
+            "title": "Clean Stale",
+            "default": false
+          },
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PipelinePackPlanRequest",
+        "description": "Parameters for Stage 3b (`pack`) manifest planning and CSV index generation."
+      },
+      "PipelineTagRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "tag",
+              "restore-haruya-gt"
+            ],
+            "title": "Action",
+            "default": "tag"
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "default": "local"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          },
+          "character": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Character"
+          },
+          "versions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Versions"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
+          },
+          "retag_unreviewed": {
+            "type": "boolean",
+            "title": "Retag Unreviewed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "PipelineTagRequest",
+        "description": "Parameters for Stage 3a (`tag`) AI tagging or Haruya ground-truth restoration."
+      },
+      "PreviewConfig": {
+        "properties": {
+          "max_tiles": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Max Tiles",
+            "default": 20
+          },
+          "fps": {
+            "type": "integer",
+            "maximum": 30.0,
+            "minimum": 5.0,
+            "title": "Fps",
+            "default": 15
+          },
+          "duration_s": {
+            "type": "number",
+            "maximum": 10.0,
+            "minimum": 0.5,
+            "title": "Duration S",
+            "default": 3.0
+          },
+          "pinned_item_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Pinned Item Keys"
+          },
+          "excluded_item_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Excluded Item Keys"
+          },
+          "with_animated": {
+            "type": "boolean",
+            "title": "With Animated",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "PreviewConfig",
+        "description": "Customizable preview grid generation settings for a draft."
+      },
+      "ReviewEventListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewEventOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "ReviewEventListResponse",
+        "description": "Audit log of review events for a draft."
+      },
+      "ReviewEventOut": {
+        "properties": {
+          "event_id": {
+            "type": "integer",
+            "title": "Event Id"
+          },
+          "draft_key": {
+            "type": "string",
+            "title": "Draft Key"
+          },
+          "event_type": {
+            "type": "string",
+            "title": "Event Type"
+          },
+          "from_status": {
+            "type": "string",
+            "title": "From Status",
+            "default": ""
+          },
+          "to_status": {
+            "type": "string",
+            "title": "To Status",
+            "default": ""
+          },
+          "feedback": {
+            "type": "string",
+            "title": "Feedback",
+            "default": ""
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope",
+            "default": ""
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor",
+            "default": "user"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Payload"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "event_id",
+          "draft_key",
+          "event_type"
+        ],
+        "title": "ReviewEventOut",
+        "description": "Immutable audit trail entry for draft review/publish transitions."
+      },
+      "RevisionListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DraftRevisionOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "RevisionListResponse",
+        "description": "Version history of a draft's copy and preview config."
+      },
+      "RevisionRestoreResponse": {
+        "properties": {
+          "draft": {
+            "$ref": "#/components/schemas/DraftSummary"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/DraftRevisionOut"
+          },
+          "event": {
+            "$ref": "#/components/schemas/ReviewEventOut"
+          }
+        },
+        "type": "object",
+        "required": [
+          "draft",
+          "revision",
+          "event"
+        ],
+        "title": "RevisionRestoreResponse",
+        "description": "Result of restoring an earlier draft revision."
+      },
+      "StatusCounts": {
+        "properties": {
+          "stickers_total": {
+            "type": "integer",
+            "title": "Stickers Total",
+            "default": 0
+          },
+          "stickers_unique": {
+            "type": "integer",
+            "title": "Stickers Unique",
+            "default": 0
+          },
+          "conversions_done": {
+            "type": "integer",
+            "title": "Conversions Done",
+            "default": 0
+          },
+          "conversions_failed": {
+            "type": "integer",
+            "title": "Conversions Failed",
+            "default": 0
+          },
+          "sticker_tags_total": {
+            "type": "integer",
+            "title": "Sticker Tags Total",
+            "default": 0
+          },
+          "sticker_tags_reviewed": {
+            "type": "integer",
+            "title": "Sticker Tags Reviewed",
+            "default": 0
+          },
+          "tg_packs_total": {
+            "type": "integer",
+            "title": "Tg Packs Total",
+            "default": 0
+          },
+          "channel_posts_total": {
+            "type": "integer",
+            "title": "Channel Posts Total",
+            "default": 0
+          },
+          "channel_posts_stale": {
+            "type": "integer",
+            "title": "Channel Posts Stale",
+            "default": 0
+          },
+          "channel_posts_by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Channel Posts By Status"
+          },
+          "jobs_by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Jobs By Status"
+          }
+        },
+        "type": "object",
+        "title": "StatusCounts",
+        "description": "Aggregate catalog, conversion, pack, draft, and job counts."
+      },
+      "StatusResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "const": "ok",
+            "title": "Status",
+            "default": "ok"
+          },
+          "auth_mode": {
+            "type": "string",
+            "enum": [
+              "bearer",
+              "local-open"
+            ],
+            "title": "Auth Mode"
+          },
+          "gpu_busy": {
+            "type": "boolean",
+            "title": "Gpu Busy",
+            "default": false
+          },
+          "bot_configured": {
+            "type": "boolean",
+            "title": "Bot Configured",
+            "default": false
+          },
+          "llm_configured": {
+            "type": "boolean",
+            "title": "Llm Configured",
+            "default": false
+          },
+          "active_jobs": {
+            "type": "integer",
+            "title": "Active Jobs",
+            "default": 0
+          },
+          "queued_jobs": {
+            "type": "integer",
+            "title": "Queued Jobs",
+            "default": 0
+          },
+          "counts": {
+            "$ref": "#/components/schemas/StatusCounts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "auth_mode"
+        ],
+        "title": "StatusResponse",
+        "description": "Authenticated system status summary (contains zero secrets)."
+      },
+      "StickerListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StickerOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "default": 0
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit",
+            "default": 50
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "StickerListResponse",
+        "description": "Paginated list of stickers."
+      },
+      "StickerMediaUrls": {
+        "properties": {
+          "webm_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Webm Url"
+          },
+          "raw_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Url"
+          },
+          "keyframe_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyframe Url"
+          }
+        },
+        "type": "object",
+        "title": "StickerMediaUrls",
+        "description": "Relative media streaming URLs for a single sticker."
+      },
+      "StickerOut": {
+        "properties": {
+          "item_key": {
+            "type": "string",
+            "title": "Item Key"
+          },
+          "sticker_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sticker Id"
+          },
+          "artist_name": {
+            "type": "string",
+            "title": "Artist Name",
+            "default": ""
+          },
+          "character_name": {
+            "type": "string",
+            "title": "Character Name",
+            "default": ""
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": ""
+          },
+          "work_minor": {
+            "type": "string",
+            "title": "Work Minor",
+            "default": ""
+          },
+          "action_desc": {
+            "type": "string",
+            "title": "Action Desc",
+            "default": ""
+          },
+          "emotion": {
+            "type": "string",
+            "title": "Emotion",
+            "default": ""
+          },
+          "webm_path": {
+            "type": "string",
+            "title": "Webm Path",
+            "default": ""
+          },
+          "raw_path": {
+            "type": "string",
+            "title": "Raw Path",
+            "default": ""
+          },
+          "media_urls": {
+            "$ref": "#/components/schemas/StickerMediaUrls"
+          },
+          "emoji_list": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Emoji List"
+          },
+          "keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keywords"
+          },
+          "caption": {
+            "type": "string",
+            "title": "Caption",
+            "default": ""
+          },
+          "ai_emoji_list": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ai Emoji List"
+          },
+          "ai_keywords": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ai Keywords"
+          },
+          "ai_caption": {
+            "type": "string",
+            "title": "Ai Caption",
+            "default": ""
+          },
+          "reviewed": {
+            "type": "boolean",
+            "title": "Reviewed",
+            "default": false
+          },
+          "excluded": {
+            "type": "boolean",
+            "title": "Excluded",
+            "default": false
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_key"
+        ],
+        "title": "StickerOut",
+        "description": "Sticker catalog + tag record."
+      },
+      "StickerTagPatchRequest": {
+        "properties": {
+          "emoji_list": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emoji List"
+          },
+          "keywords": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keywords"
+          },
+          "caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caption"
+          },
+          "reviewed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed"
+          },
+          "excluded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded"
+          }
+        },
+        "type": "object",
+        "title": "StickerTagPatchRequest",
+        "description": "Partial tag update for a single sticker item."
+      },
+      "StickerTagPatchResponse": {
+        "properties": {
+          "sticker": {
+            "$ref": "#/components/schemas/StickerOut"
+          },
+          "stale_draft_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Stale Draft Keys"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sticker"
+        ],
+        "title": "StickerTagPatchResponse",
+        "description": "Result of updating a sticker's tags."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      }
+    }
+  }
+}
