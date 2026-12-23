@@ -6,10 +6,12 @@ import json
 import os
 from pathlib import Path
 
+from fastapi import Depends
 from fastapi.testclient import TestClient
 import pytest
 
 from server.app import create_app
+from server.auth import AuthContext, require_auth
 from server.config import BackendSettings
 from server.db import connect_backend_db, init_backend_db
 from server.media import resolve_safe_library_path
@@ -304,7 +306,7 @@ def test_bearer_auth_local_open_and_secret_redaction(
     local_settings = _make_settings(tmp_path / "local_open", backend_host="127.0.0.1")
     init_backend_db(local_settings.catalog_db)
     local_app = create_app(local_settings)
-    with TestClient(local_app) as client:
+    with TestClient(local_app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         r_local = client.get("/api/v1/status")
         assert r_local.status_code == 200
         data = r_local.json()

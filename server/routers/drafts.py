@@ -20,12 +20,14 @@ from server.schemas import (
     DraftRejectResponse,
     DraftSubmitRequest,
     DraftSubmitResponse,
+    DraftTemplatePreviewRequest,
+    DraftTemplatePreviewResponse,
     JobAcceptedResponse,
     ReviewEventListResponse,
     RevisionListResponse,
     RevisionRestoreResponse,
 )
-from server.services import review_service
+from server.services import review_service, template_service
 
 router = APIRouter(prefix="/api/v1/drafts", tags=["drafts"])
 
@@ -106,6 +108,21 @@ def revise_draft_copy(
 ) -> DraftAIReviseResponse:
     settings = get_settings(request)
     return review_service.ai_revise_draft_copy(settings, draft_key, payload, actor=auth.actor)
+
+
+@router.post(
+    "/{draft_key}/template-preview",
+    response_model=DraftTemplatePreviewResponse,
+    summary="Read-only server-locked template preview (strict or polish; never saves)",
+)
+def template_preview_draft(
+    draft_key: str,
+    request: Request,
+    payload: DraftTemplatePreviewRequest = Body(default_factory=DraftTemplatePreviewRequest),
+    _auth: AuthContext = Depends(require_auth),
+) -> DraftTemplatePreviewResponse:
+    settings = get_settings(request)
+    return template_service.preview_draft_template(settings, draft_key, payload)
 
 
 @router.post(

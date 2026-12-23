@@ -39,6 +39,7 @@ def backend_status(
     return StatusResponse(
         status="ok",
         auth_mode=settings.auth_mode,
+        instance_id=settings.api_instance_id,
         gpu_busy=job_manager.gpu_busy,
         bot_configured=settings.bot_configured,
         llm_configured=settings.llm_configured,

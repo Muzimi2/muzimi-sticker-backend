@@ -14,8 +14,18 @@ from server import __version__
 from server.config import BackendSettings, load_settings
 from server.db import init_backend_db
 from server.jobs import JobManager
-from server.routers import drafts, health, jobs, media, packs
+from server.routers import (
+    analytics,
+    drafts,
+    editorial,
+    health,
+    jobs,
+    media,
+    packs,
+    transfers,
+)
 from server.services.pipeline_service import register_pipeline_handlers
+from server.workflow import recover_interrupted_workflows, router as workflow_router
 from shared.env import redact_secret
 
 logger = logging.getLogger(__name__)
@@ -43,6 +53,7 @@ def create_app(settings: BackendSettings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         init_backend_db(effective_settings.catalog_db)
         job_manager.recover_interrupted_jobs()
+        recover_interrupted_workflows(effective_settings.catalog_db)
         logger.info("Backend initialized: %s", effective_settings.safe_summary())
         try:
             yield
@@ -101,5 +112,9 @@ def create_app(settings: BackendSettings | None = None) -> FastAPI:
     app.include_router(media.router)
     app.include_router(drafts.router)
     app.include_router(packs.router)
+    app.include_router(analytics.router)
+    app.include_router(transfers.router)
+    app.include_router(editorial.router)
+    app.include_router(workflow_router)
 
     return app

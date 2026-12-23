@@ -10,12 +10,17 @@ from urllib.parse import quote
 
 from fastapi import HTTPException, status
 
-from draft.db import mark_post_failed, mark_post_published
+from hashlib import sha256
+import json
+import re
+
+from server.media import resolve_safe_library_path
+from server.services import publication_service as ledger
 from draft.post_copy import (
     extract_telegram_html_from_draft,
     update_telegram_html_in_draft,
 )
-from draft.publish import publish_channel_draft
+from draft.publish import _send_single_variant
 from pack.schema import load_manifest
 from server.auth import require_execute_confirmation
 from server.config import BackendSettings
@@ -54,6 +59,7 @@ from server.schemas import (
     JobAcceptedResponse,
     JobOut,
     PreviewConfig,
+    PublicationOut,
     ReviewEventListResponse,
     ReviewEventOut,
     RevisionListResponse,
@@ -690,212 +696,133 @@ def publish_draft(
     actor: str = "user",
     client: TelegramBotClient | None = None,
 ) -> DraftPublishResponse:
-    # Hard two-flag confirmation guardrail for all remote Telegram writes
-    require_execute_confirmation(
-        req.execute,
-        req.confirm,
-        action_name=f"publish draft '{draft_key}'",
-    )
+    require_execute_confirmation(req.execute, req.confirm, action_name="publish draft")
+    if not req.execute and req.confirm:
+        raise HTTPException(400, "Review with execute=false and confirm=false first.")
 
-    conn = connect_backend_db(settings.catalog_db)
-    try:
+    # Finish local checks, claim exactly one approval and persist the reviewed bytes
+    # before any network I/O. Never re-open the mutable draft to send it.
+    archived: list[Path] = []
+    with write_tx(settings.catalog_db) as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
         post = _require_post(conn, draft_key)
-    finally:
-        conn.close()
+        ledger.check_available(conn, "publish", draft_key)
+        channel = (req.channel_id or post.get("channel_id") or settings.tg_channel_id).strip()
+        errors: list[str] = []
+        warnings: list[str] = []
+        if channel != settings.tg_channel_id.strip() or not re.fullmatch(r"@[A-Za-z0-9_]+|-[0-9]+", channel):
+            errors.append("Target differs from the configured channel.")
+        if post.get("status") in ("rejected", "revising"):
+            errors.append("Draft requires review before publishing.")
+        if post.get("is_stale"):
+            (warnings if req.force else errors).append("Draft is stale; rebuild preview first.")
+        if post.get("status") == "published" or post.get("tg_message_ids") or conn.execute(
+            "SELECT 1 FROM publications WHERE draft_key=? AND status='published'", (draft_key,)
+        ).fetchone():
+            (warnings if req.force else errors).append("Already published. Re-publishing requires force=true.")
+        if len(post["pack_names"]) != 1:
+            errors.append("A channel post must contain exactly one sticker pack.")
+        paths = []
+        if req.media_type == "animated":
+            paths = [post.get("animated_grid_path") or ""]
+        elif req.media_type == "static":
+            paths = post["preview_grid_paths"]
+            if not 1 <= len(paths) <= 10:
+                errors.append("Expected 1 to 10 static previews.")
 
-    target_channel = (req.channel_id or post.get("channel_id") or settings.tg_channel_id).strip()
-    caption_html = _read_draft_html(post)
-    validation = validate_telegram_html(caption_html)
-    warnings = list(validation.warnings)
-
-    anim_path = str(post.get("animated_grid_path") or "").strip()
-    grid_paths = [str(p) for p in (post.get("preview_grid_paths") or []) if str(p).strip()]
-    media_paths: list[str] = []
-    if req.media_type == "animated" and anim_path:
-        media_paths = [anim_path]
-    elif req.media_type == "static":
-        media_paths = grid_paths
-
-    if post.get("is_stale"):
-        warnings.append(
-            f"Draft is marked stale ({post.get('stale_reason') or 'pack updated'}); rebuild preview before publishing."
-        )
-
-    # Dry-run path (default)
-    if not req.execute:
-        if req.media_type != "text":
-            dry_res = publish_channel_draft(
-                draft_key,
-                db_path=settings.catalog_db,
-                channel_id=target_channel,
-                media_type=req.media_type,
-                execute=False,
-                disable_notification=req.disable_notification,
-                force=req.force,
-            )
-            if not dry_res.get("ok"):
-                warnings.extend(dry_res.get("errors") or [])
-        with write_tx(settings.catalog_db) as tx_conn:
-            add_review_event(
-                tx_conn,
-                draft_key=draft_key,
-                event_type="dry_run_checked",
-                from_status=str(post.get("status") or "draft"),
-                to_status=str(post.get("status") or "draft"),
-                actor=actor,
-                payload={"channel_id": target_channel, "media_type": req.media_type},
-            )
-        return DraftPublishResponse(
-            draft_key=draft_key,
-            dry_run=True,
-            executed=False,
-            status=str(post.get("status") or "draft"),
-            channel_id=target_channel,
-            media_type=req.media_type,
-            telegram_html=caption_html,
-            media_paths=media_paths,
-            message_ids=[],
-            warnings=warnings + (validation.errors if not validation.is_valid else []),
-            error_msg="",
-        )
-
-    # Execute path: block stale or already-published drafts unless force=True
-    if post.get("is_stale") and not req.force:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Draft '{draft_key}' is stale ({post.get('stale_reason') or 'upstream changed'}). "
-                "Rebuild preview first or pass force=true."
-            ),
-        )
-    if post.get("status") == "published" and not req.force:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Draft '{draft_key}' is already published. Pass force=true to re-publish.",
-        )
-    if not validation.is_valid:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid Telegram HTML copy: {'; '.join(validation.errors)}",
-        )
-
-    effective_client = client
-    if effective_client is None:
-        token = os.environ.get("TG_BOT_TOKEN", "").strip()
-        if not token:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="TG_BOT_TOKEN is not configured; cannot execute live Telegram channel publish.",
-            )
-        effective_client = TelegramBotClient(token)
-
-    prev_status = str(post.get("status") or "draft")
-
-    if req.media_type == "text":
+        caption = ""
+        media: list[bytes] = []
+        hashes = []
+        manifests = []
         try:
-            msg = effective_client.send_message(
-                target_channel,
-                caption_html,
-                parse_mode="HTML",
-                disable_web_page_preview=True,
-                disable_notification=req.disable_notification,
-            )
-            sent_ids = [int(msg["message_id"])] if "message_id" in msg else []
-            with write_tx(settings.catalog_db) as tx_conn:
-                mark_post_published(
-                    tx_conn,
-                    draft_key=draft_key,
-                    channel_id=target_channel,
-                    message_ids=sent_ids,
-                )
-                add_review_event(
-                    tx_conn,
-                    draft_key=draft_key,
-                    event_type="approved_published",
-                    from_status=prev_status,
-                    to_status="published",
-                    actor=actor,
-                    payload={"channel_id": target_channel, "media_type": "text", "message_ids": sent_ids},
-                )
-            return DraftPublishResponse(
-                draft_key=draft_key,
-                dry_run=False,
-                executed=True,
-                status="published",
-                channel_id=target_channel,
-                media_type="text",
-                telegram_html=caption_html,
-                media_paths=[],
-                message_ids=sent_ids,
-                warnings=warnings,
-                error_msg="",
-            )
-        except TelegramApiError as exc:
-            with write_tx(settings.catalog_db) as tx_conn:
-                mark_post_failed(tx_conn, draft_key=draft_key, error_msg=str(exc))
-                add_review_event(
-                    tx_conn,
-                    draft_key=draft_key,
-                    event_type="publish_failed",
-                    from_status=prev_status,
-                    to_status="failed",
-                    feedback=str(exc),
-                    actor=actor,
-                )
-            return DraftPublishResponse(
-                draft_key=draft_key,
-                dry_run=False,
-                executed=False,
-                status="failed",
-                channel_id=target_channel,
-                media_type="text",
-                telegram_html=caption_html,
-                media_paths=[],
-                message_ids=[],
-                warnings=warnings,
-                error_msg=str(exc),
-            )
-
-    res = publish_channel_draft(
-        draft_key,
-        db_path=settings.catalog_db,
-        client=effective_client,
-        channel_id=target_channel,
-        media_type=req.media_type,
-        execute=True,
-        disable_notification=req.disable_notification,
-        force=req.force,
-    )
-    ok = bool(res.get("ok"))
-    sent_ids = [int(m) for m in (res.get("message_ids") or [])]
-    err_msg = "; ".join(res.get("errors") or [])
-
-    with write_tx(settings.catalog_db) as tx_conn:
-        add_review_event(
-            tx_conn,
-            draft_key=draft_key,
-            event_type="approved_published" if ok else "publish_failed",
-            from_status=prev_status,
-            to_status="published" if ok else "failed",
-            feedback=err_msg if not ok else "",
-            actor=actor,
-            payload={
-                "channel_id": target_channel,
-                "media_type": req.media_type,
-                "message_ids": sent_ids,
-            },
+            md = resolve_safe_library_path(post["post_draft_path"], settings.library_root)
+            if md.name != "post_draft.md":
+                raise PermissionError
+            caption = extract_telegram_html_from_draft(md.read_text(encoding="utf-8"))
+            manifests = [ledger.manifest_digest(settings, Path(p)) for p in post["manifest_paths"]]
+            for raw in paths[:10]:
+                path = resolve_safe_library_path(raw, settings.library_root)
+                suffix = ".mp4" if req.media_type == "animated" else ".png"
+                if path.suffix.lower() != suffix or not 0 < path.stat().st_size <= 50 * 1024**2:
+                    raise ValueError
+                data = path.read_bytes()
+                media.append(data)
+                hashes.append((suffix, sha256(data).hexdigest()))
+        except (ValueError, OSError):
+            errors.append("Copy, manifest or requested preview unavailable or unsafe. Rebuild first.")
+        validation = validate_telegram_html(caption, max_caption_len=4096 if req.media_type == "text" else 1024)
+        errors.extend(validation.errors)
+        if validation.warnings:
+            errors.append("Shorten media caption to 1024 characters; no unreviewed second post will be sent.")
+        fingerprint = ledger.digest([post, channel, caption, hashes, manifests, req.media_type,
+                                     req.disable_notification, req.force])
+        result = DraftPublishResponse(
+            draft_key=draft_key, dry_run=not req.execute, executed=False, valid=not errors,
+            status=post["status"], channel_id=channel, media_type=req.media_type, telegram_html=caption,
+            media_paths=paths, warnings=warnings + errors, error_msg="; ".join(errors),
         )
+        if not req.execute:
+            result.preflight_id = ledger.record_check(conn, "publish", draft_key, actor,
+                                                      "" if errors else fingerprint)
+            add_review_event(conn, draft_key=draft_key, event_type="dry_run_checked", actor=actor,
+                             from_status=post["status"], to_status=post["status"],
+                             payload={"channel_id": channel, "media_type": req.media_type,
+                                      "valid": not errors, "content_hash": fingerprint})
+            return result
+        if errors:
+            raise HTTPException(409, result.error_msg)
+        pid = ledger.consume(conn, "publish", draft_key, actor, fingerprint, req.preflight_id)
+        if client is None:
+            token = os.environ.get("TG_BOT_TOKEN", "").strip()
+            if not token:
+                raise HTTPException(400, "Publishing bot not configured.")
+            client = TelegramBotClient(token, max_retries=1)
+        if media:
+            directory = ledger.archive_directory(settings, pid)
+            directory.mkdir(parents=True, exist_ok=False)
+            for i, data in enumerate(media):
+                path = directory / f"{i}{hashes[i][0]}"
+                with path.open("xb") as stream:
+                    stream.write(data)
+                archived.append(path)
+        urls = [f"/api/v1/publications/{pid}/media/{i}" for i in range(len(media))]
+        snapshot = PublicationOut(
+            publication_id=pid, draft_key=draft_key, title=post["title"], artist_name=post["artist_name"],
+            character_name=post["character_name"], sticker_count=post["sticker_count"],
+            pack_names=post["pack_names"], pack_urls=post["pack_urls"], channel_id=channel,
+            media_type=req.media_type, telegram_html=caption, media_urls=urls, media_url=urls[0] if urls else None,
+            published_at="", status="uncertain", legacy=False, revision_id=post["current_revision_id"],
+            version_breakdown=_compute_manifest_version_breakdown(post["manifest_paths"]), content_hash=fingerprint,
+        )
+        conn.execute("INSERT INTO publications VALUES(?,?,'uncertain',?,?,'[]',?,'')",
+                     (pid, draft_key, snapshot.model_dump_json(), json.dumps(hashes), ledger.now()))
 
-    return DraftPublishResponse(
-        draft_key=draft_key,
-        dry_run=False,
-        executed=ok,
-        status="published" if ok else "failed",
-        channel_id=target_channel,
-        media_type=req.media_type,
-        telegram_html=caption_html,
-        media_paths=media_paths,
-        message_ids=sent_ids,
-        warnings=warnings,
-        error_msg=err_msg,
-    )
+    result.publication_id = pid
+    outcome = "uncertain"
+    try:
+        if req.media_type == "text":
+            msg = client.send_message(channel, caption, parse_mode="HTML", disable_web_page_preview=True,
+                                      disable_notification=req.disable_notification)
+            ids = [msg["message_id"]]
+        else:
+            ids = _send_single_variant(client, target_channel=channel, caption_html=caption,
+                                       grid_paths=archived, anim_path=archived[0], media_type=req.media_type,
+                                       disable_notification=req.disable_notification)
+        if (len(ids) == max(1, len(archived)) and len(set(ids)) == len(ids)
+                and all(type(mid) is int and mid > 0 for mid in ids)):
+            outcome = "published"
+            result.message_ids = ids
+    except TelegramApiError as exc:
+        if exc.error_code in (400, 401, 403, 404, 429):
+            outcome = "failed"
+    except Exception:
+        # A timeout, lost response or malformed success cannot safely be retried.
+        outcome = "uncertain"
+    with write_tx(settings.catalog_db) as conn:
+        ledger.finish_publication(conn, pid, outcome, result.message_ids, actor)
+    result.executed = outcome == "published"
+    result.status = outcome
+    if not result.executed:
+        result.error_msg = ledger.UNCERTAIN if outcome == "uncertain" else "Telegram rejected this post."
+    return result

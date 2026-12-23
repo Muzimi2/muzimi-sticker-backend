@@ -10,8 +10,22 @@ from server.auth import AuthContext, get_settings, require_auth
 from server.db import connect_backend_db, get_channel_post_row
 from server.media import build_range_file_response, resolve_safe_library_path
 from server.schemas import DraftAssetName, StickerMediaKind
+from server.thumbnails import ThumbnailError, build_thumbnail_response
 
 router = APIRouter(prefix="/api/v1/media", tags=["media"])
+
+
+def _maybe_thumbnail_response(
+    safe_path: Path,
+    thumb: int | None,
+    request: Request,
+) -> Response | None:
+    if thumb is None:
+        return None
+    try:
+        return build_thumbnail_response(safe_path, thumb, request)
+    except ThumbnailError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 def _resolve_or_http_error(candidate: Path | str, library_root: Path) -> Path:
@@ -32,6 +46,10 @@ def get_draft_media(
     asset: DraftAssetName,
     request: Request,
     _auth: AuthContext = Depends(require_auth),
+    thumb: int | None = Query(
+        default=None,
+        description="Optional static preview thumbnail longest side in pixels (320 or 640).",
+    ),
 ) -> Response:
     settings = get_settings(request)
     conn = connect_backend_db(settings.catalog_db)
@@ -71,6 +89,9 @@ def get_draft_media(
         )
 
     safe_path = _resolve_or_http_error(candidate, settings.library_root)
+    thumbnail = _maybe_thumbnail_response(safe_path, thumb, request)
+    if thumbnail is not None:
+        return thumbnail
     return build_range_file_response(safe_path, request)
 
 
@@ -83,6 +104,10 @@ def get_sticker_media(
     request: Request,
     kind: StickerMediaKind = Query(default="webm"),
     _auth: AuthContext = Depends(require_auth),
+    thumb: int | None = Query(
+        default=None,
+        description="Optional static preview thumbnail longest side in pixels (320 or 640).",
+    ),
 ) -> Response:
     settings = get_settings(request)
     conn = connect_backend_db(settings.catalog_db)
@@ -127,4 +152,7 @@ def get_sticker_media(
         )
 
     safe_path = _resolve_or_http_error(candidate, settings.library_root)
+    thumbnail = _maybe_thumbnail_response(safe_path, thumb, request)
+    if thumbnail is not None:
+        return thumbnail
     return build_range_file_response(safe_path, request)

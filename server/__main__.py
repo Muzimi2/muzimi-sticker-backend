@@ -73,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         host=settings.backend_host,
         port=settings.backend_port,
         proxy_headers=settings.trust_proxy_headers,
+        timeout_keep_alive=600,
     )
     return 0
 

@@ -215,7 +215,7 @@ def test_packs_list_merge_and_detail_resolution(
     _seed_packs_fixture(settings)
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         r_all = client.get("/api/v1/packs")
         assert r_all.status_code == 200
         packs = {p["base_slug"]: p for p in r_all.json()["items"]}
@@ -253,7 +253,7 @@ def test_patch_pack_items_persists_and_cascades_stale(tmp_path: Path) -> None:
     dk = fx["draft_key"]
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         # Unknown item_key returns 404
         r_missing = client.patch(
             "/api/v1/packs/reimu_a/items",
@@ -327,7 +327,7 @@ def test_pack_sync_dry_run_guardrails_and_mocked_execute(
     monkeypatch.setattr(upload_tg, "sync_manifest_to_telegram", fake_sync)
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         # 1. Default dry-run
         r_dry = client.post("/api/v1/packs/reimu_a/sync", json={"skip_ffprobe": True})
         assert r_dry.status_code == 200
@@ -346,10 +346,27 @@ def test_pack_sync_dry_run_guardrails_and_mocked_execute(
         assert r_400.status_code == 400
         assert len(sync_calls) == 1
 
-        # 3. execute=True, confirm=True -> enqueues async pack/sync_packs job
-        r_exec = client.post(
+        # 3. execute requires the exact fresh preflight id; missing/wrong ids are rejected.
+        preflight_id = dry_body["preflight_id"]
+        assert preflight_id
+        r_missing = client.post(
             "/api/v1/packs/reimu_a/sync",
             json={"execute": True, "confirm": True, "skip_ffprobe": True},
+        )
+        assert r_missing.status_code == 409
+        r_wrong = client.post(
+            "/api/v1/packs/reimu_a/sync",
+            json={"execute": True, "confirm": True, "skip_ffprobe": True,
+                  "preflight_id": "wrong-preflight-id"},
+        )
+        assert r_wrong.status_code == 409
+        assert len(sync_calls) == 1
+
+        # 4. execute=True, confirm=True with matching preflight -> enqueues async job
+        r_exec = client.post(
+            "/api/v1/packs/reimu_a/sync",
+            json={"execute": True, "confirm": True, "skip_ffprobe": True,
+                  "preflight_id": preflight_id},
         )
         assert r_exec.status_code == 200
         exec_body = r_exec.json()
@@ -361,6 +378,27 @@ def test_pack_sync_dry_run_guardrails_and_mocked_execute(
         assert done["result"]["ok"] is True
         assert len(sync_calls) == 2 and sync_calls[1]["execute"] is True
 
+        # 5. Reusing the consumed preflight id is rejected after a fresh dry-run.
+        dry_again = client.post("/api/v1/packs/reimu_a/sync", json={"skip_ffprobe": True})
+        assert dry_again.status_code == 200
+        assert dry_again.json()["preflight_id"]
+        r_reuse = client.post(
+            "/api/v1/packs/reimu_a/sync",
+            json={"execute": True, "confirm": True, "skip_ffprobe": True,
+                  "preflight_id": preflight_id},
+        )
+        assert r_reuse.status_code == 409
+        assert len(sync_calls) == 3
+        r_exec_again = client.post(
+            "/api/v1/packs/reimu_a/sync",
+            json={"execute": True, "confirm": True, "skip_ffprobe": True,
+                  "preflight_id": dry_again.json()["preflight_id"]},
+        )
+        assert r_exec_again.status_code == 200
+        done_again = _wait_for_job(client, r_exec_again.json()["job"]["job_id"])
+        assert done_again["status"] == "succeeded"
+        assert len(sync_calls) == 4 and sync_calls[3]["execute"] is True
+
 
 def test_csv_export_stickers_list_and_sticker_tag_patch(tmp_path: Path) -> None:
     """Verify GET /packs/export/csv, GET /stickers, and PATCH /stickers/{item_key}/tags with stale cascade."""
@@ -369,7 +407,7 @@ def test_csv_export_stickers_list_and_sticker_tag_patch(tmp_path: Path) -> None:
     dk = fx["draft_key"]
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         # 1. CSV export
         r_csv = client.get("/api/v1/packs/export/csv")
         assert r_csv.status_code == 200

@@ -88,7 +88,7 @@ def test_single_and_multi_file_upload_persists_catalog_and_streams_media(tmp_pat
     webp_bytes = _make_webp_bytes()
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         resp = client.post(
             "/api/v1/pipeline/collect/upload",
             files=[
@@ -174,7 +174,7 @@ def test_zip_upload_extracts_valid_skips_macosx_and_rejects_zip_slip(tmp_path: P
     zip_bytes = zip_buf.getvalue()
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         resp = client.post(
             "/api/v1/pipeline/collect/upload",
             files=[("files", ("bundle.zip", zip_bytes, "application/zip"))],
@@ -217,7 +217,7 @@ def test_deduplication_keep_duplicates_and_corrupt_file_isolation(tmp_path: Path
     corrupt_bytes = b"NOT_A_VALID_GIF_PAYLOAD_123456"
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         # 1. Mixed batch: valid GIF + identical duplicate in same batch + corrupt GIF
         r1 = client.post(
             "/api/v1/pipeline/collect/upload",
@@ -295,7 +295,7 @@ def test_auto_convert_enqueues_job_with_sticker_ids_and_gpu_flag(
     gif_cpu = _make_animated_gif_bytes((10, 120, 230))
     gif_gpu = _make_animated_gif_bytes((240, 180, 20))
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         # 1. CPU auto_convert (upscale="none" -> requires_gpu=False)
         r_cpu = client.post(
             "/api/v1/pipeline/collect/upload",
@@ -344,7 +344,7 @@ def test_upload_auth_401_and_oversize_413(
     png_bytes = _make_png_bytes((200, 50, 200))
     app = create_app(settings)
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         # Missing Bearer token -> 401
         r_no_auth = client.post(
             "/api/v1/pipeline/collect/upload",

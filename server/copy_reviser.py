@@ -7,6 +7,7 @@ deterministic offline fallback (`heuristic`) when no API key is configured.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 import difflib
 import html
@@ -51,6 +52,26 @@ COPY_REVISE_SYSTEM_PROMPT = """你是一位负责 Telegram 贴纸分享频道（
 3. 必须保留所有原有的贴纸包链接 <a href="https://t.me/addstickers/...">（除非用户明确要求移除），并保持标签严格成对闭合。
 4. 若文案将作为媒体预览（MP4/PNG）配文，请尽量控制在 1024 字符以内。
 5. 只输出修改后的最终 Telegram HTML 正文，不要包含 markdown 代码块或额外说明。"""
+
+PARAGRAPH_POLISH_SYSTEM_PROMPT = """你是一位负责 Telegram 贴纸分享频道（@muzimi2）发布文案的编辑助手。
+请根据审稿意见写一段简短的中文纯文本说明，并严格遵守以下规则：
+1. 只输出一段纯文本，不要换行，不要输出 HTML、Markdown 或代码块。
+2. 禁止出现任何链接或 URL、@ 用户名、# 标签、数字或贴纸数量。
+3. 禁止复述或拼装整篇帖子（标题、版本列表、贴纸包列表、Author、频道署名等由服务端模板负责）。
+4. 简短自然，控制在 160 个字符以内，只输出这段正文，不要附加解释。"""
+
+
+class CopyPolishViolation(ValueError):
+    """Raised when single-paragraph polish output violates content constraints."""
+
+
+@dataclass(frozen=True)
+class ParagraphPolishResult:
+    """Output of standalone single-paragraph polish (plain text, never whole-post HTML)."""
+
+    proposed_text: str
+    warnings: list[str]
+    model_used: str
 
 
 @dataclass(frozen=True)
@@ -278,12 +299,13 @@ def _call_gemini_copy_api(
     model: str,
     base_url: str,
     user_prompt: str,
+    system_prompt: str = COPY_REVISE_SYSTEM_PROMPT,
     http_client: httpx.Client | None = None,
     timeout_s: float = 45.0,
 ) -> str:
     url = f"{base_url.rstrip('/')}/models/{model}:generateContent"
     payload = {
-        "systemInstruction": {"parts": [{"text": COPY_REVISE_SYSTEM_PROMPT}]},
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": {"temperature": 0.35},
     }
@@ -313,6 +335,7 @@ def _call_openai_compat_copy_api(
     model: str,
     base_url: str,
     user_prompt: str,
+    system_prompt: str = COPY_REVISE_SYSTEM_PROMPT,
     http_client: httpx.Client | None = None,
     timeout_s: float = 45.0,
 ) -> str:
@@ -321,7 +344,7 @@ def _call_openai_compat_copy_api(
         "model": model,
         "temperature": 0.35,
         "messages": [
-            {"role": "system", "content": COPY_REVISE_SYSTEM_PROMPT},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ],
     }
@@ -393,6 +416,177 @@ def _revise_copy_heuristic(
         proposed = f"<b>{title}</b>"
 
     return proposed, warnings
+
+
+class _ParagraphTextExtractor(HTMLParser):
+    """Strip all markup and script/style content down to plain text."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag.lower() in ("script", "style"):
+            self._skip_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() in ("script", "style") and self._skip_depth:
+            self._skip_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not self._skip_depth:
+            self.parts.append(data)
+
+
+_PARAGRAPH_LINK_RE = re.compile(
+    r"(?:https?://|tg://|mailto:|www\.|t\.me/|<a\b|</a\s*>|href\s*=)", re.IGNORECASE
+)
+_PARAGRAPH_MENTION_RE = re.compile(r"@")
+_PARAGRAPH_HASHTAG_RE = re.compile(r"#[\w一-鿿]+")
+_PARAGRAPH_DIGIT_RE = re.compile(r"[0-9０-９]")
+_PARAGRAPH_CN_QUANTITY_RE = re.compile(
+    r"[零一二三四五六七八九十百千万两几]+\s*(?:张|套)"
+)
+_PARAGRAPH_WHOLE_POST_RE = re.compile(
+    r"(?:包含版本|点击添加贴纸包|Author\s*[:：])", re.IGNORECASE
+)
+_PARAGRAPH_BLOCK_OPEN_RE = re.compile(
+    r"<(?:p|div|li|ul|ol|h[1-6]|blockquote|section|article)\b", re.IGNORECASE
+)
+
+
+def _validate_paragraph_output(
+    raw_output: str,
+    *,
+    max_len: int,
+    forbidden_terms: Sequence[str] = (),
+) -> str:
+    cleaned = (raw_output or "").strip()
+    fence = _FENCE_RE.search(cleaned)
+    if fence:
+        cleaned = fence.group(1).strip()
+    if not cleaned:
+        raise CopyPolishViolation("model returned an empty paragraph.")
+    if re.search(r"[\r\n]", cleaned) or _BR_RE.search(cleaned):
+        raise CopyPolishViolation("output must be a single paragraph without line breaks.")
+    if len(_PARAGRAPH_BLOCK_OPEN_RE.findall(cleaned)) > 1:
+        raise CopyPolishViolation("output must be a single paragraph without multiple blocks.")
+    if _PARAGRAPH_LINK_RE.search(cleaned):
+        raise CopyPolishViolation("links/URLs are not allowed in the free paragraph.")
+
+    parser = _ParagraphTextExtractor()
+    parser.feed(cleaned)
+    parser.close()
+    text = re.sub(r"\s+", " ", "".join(parser.parts)).strip()
+    if not text:
+        raise CopyPolishViolation("model returned an empty paragraph.")
+    if len(text) > max_len:
+        raise CopyPolishViolation(
+            f"paragraph length {len(text)} exceeds the {max_len}-character limit."
+        )
+    if _PARAGRAPH_LINK_RE.search(text):
+        raise CopyPolishViolation("links/URLs are not allowed in the free paragraph.")
+    if _PARAGRAPH_MENTION_RE.search(text):
+        raise CopyPolishViolation("@ mentions are not allowed in the free paragraph.")
+    if _PARAGRAPH_HASHTAG_RE.search(text):
+        raise CopyPolishViolation("#hashtags are not allowed in the free paragraph.")
+    if _PARAGRAPH_DIGIT_RE.search(text) or _PARAGRAPH_CN_QUANTITY_RE.search(text):
+        raise CopyPolishViolation("numbers/quantities are not allowed in the free paragraph.")
+    if _PARAGRAPH_WHOLE_POST_RE.search(text):
+        raise CopyPolishViolation("output must be a standalone paragraph, not a whole post.")
+    lowered = text.lower()
+    for term in forbidden_terms:
+        needle = str(term or "").strip()
+        if needle and needle.lower() in lowered:
+            raise CopyPolishViolation(
+                "output duplicates locked template fields and must be a standalone paragraph."
+            )
+    return text
+
+
+def _build_paragraph_user_prompt(
+    feedback: str,
+    *,
+    max_len: int,
+    draft_meta: dict[str, Any] | None = None,
+) -> str:
+    meta_lines: list[str] = []
+    if draft_meta:
+        for key, label in (("character_name", "角色"), ("artist_name", "画师")):
+            val = draft_meta.get(key)
+            if val:
+                meta_lines.append(f"- {label}: {val}")
+    meta_block = ("草稿元信息（仅作语境参考，不要复述）：\n" + "\n".join(meta_lines) + "\n\n") if meta_lines else ""
+    return (
+        f"{meta_block}"
+        f"审稿修改意见：\n{feedback.strip()}\n\n"
+        f"请只输出一段不超过 {max_len} 个字符的纯文本说明，不要换行，"
+        "不要包含链接、@、#标签、数字/数量或整篇帖子内容："
+    )
+
+
+def polish_free_paragraph_with_llm(
+    feedback: str,
+    *,
+    draft_meta: dict[str, Any] | None = None,
+    settings: BackendSettings,
+    provider_override: str | None = None,
+    model_override: str | None = None,
+    http_client: httpx.Client | None = None,
+    max_len: int = 160,
+    forbidden_terms: Sequence[str] = (),
+) -> ParagraphPolishResult:
+    """Produce one standalone plain-text paragraph via the existing LLM provider.
+
+    Never edits a full post or returns HTML; violating outputs raise CopyPolishViolation.
+    """
+    provider = (provider_override or settings.effective_llm_provider or "").strip().lower()
+    api_key = settings.effective_llm_api_key
+    warnings: list[str] = []
+    use_offline = (provider == "heuristic") or (not api_key) or (not provider)
+
+    if use_offline:
+        warnings.append(
+            "No LLM copy provider/API key configured; used feedback text as deterministic offline paragraph."
+        )
+        model_used = "heuristic-offline"
+        raw_out = feedback.strip()
+    else:
+        user_prompt = _build_paragraph_user_prompt(
+            feedback, max_len=max_len, draft_meta=draft_meta
+        )
+        if provider == "gemini":
+            model = (model_override or settings.effective_llm_model or "gemini-2.5-flash").strip()
+            base_url = (
+                settings.effective_llm_base_url or "https://generativelanguage.googleapis.com/v1beta"
+            ).strip()
+            raw_out = _call_gemini_copy_api(
+                api_key=api_key,
+                model=model,
+                base_url=base_url,
+                user_prompt=user_prompt,
+                system_prompt=PARAGRAPH_POLISH_SYSTEM_PROMPT,
+                http_client=http_client,
+            )
+            model_used = f"gemini/{model}"
+        else:
+            model = (model_override or settings.effective_llm_model or "gpt-4o-mini").strip()
+            base_url = (settings.effective_llm_base_url or "https://api.openai.com/v1").strip()
+            raw_out = _call_openai_compat_copy_api(
+                api_key=api_key,
+                model=model,
+                base_url=base_url,
+                user_prompt=user_prompt,
+                system_prompt=PARAGRAPH_POLISH_SYSTEM_PROMPT,
+                http_client=http_client,
+            )
+            model_used = f"{provider}/{model}"
+
+    text = _validate_paragraph_output(
+        raw_out, max_len=max_len, forbidden_terms=forbidden_terms
+    )
+    return ParagraphPolishResult(proposed_text=text, warnings=warnings, model_used=model_used)
 
 
 def revise_copy_with_llm(

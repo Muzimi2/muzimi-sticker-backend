@@ -9,7 +9,9 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+import re
 from typing import Any, Literal
+from uuid import uuid4
 
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,7 +30,14 @@ class BackendSettings(BaseSettings):
     model_config = SettingsConfigDict(
         extra="ignore",
         populate_by_name=True,
+        hide_input_in_errors=True,
     )
+
+    # A loopback-bound tunnel is still a remote deployment. A random fallback
+    # prevents two unconfigured services from acquiring the same identity.
+    api_remote_enabled: bool = False
+    api_instance_id: str = Field(default_factory=lambda: uuid4().hex)
+    api_device_tokens: str = Field(default="", repr=False, exclude=True)
 
     backend_host: str = Field(
         default="127.0.0.1",
@@ -118,8 +127,8 @@ class BackendSettings(BaseSettings):
         return self.backend_host.strip().lower() in LOOPBACK_HOSTS
 
     @property
-    def bearer_tokens(self) -> list[str]:
-        """Return all configured non-empty Bearer tokens (deduplicated, order-preserving)."""
+    def legacy_tokens(self) -> list[str]:
+        """Return legacy unnamed Bearer tokens (deduplicated, order-preserving)."""
         tokens: list[str] = []
         seen: set[str] = set()
         raw_candidates: list[str] = []
@@ -133,6 +142,29 @@ class BackendSettings(BaseSettings):
                 seen.add(tok)
                 tokens.append(tok)
         return tokens
+
+    @property
+    def device_tokens(self) -> dict[str, str]:
+        """Parse device=token pairs. No device may share its grant with another identity."""
+        grants: dict[str, str] = {}
+        if not self.api_device_tokens.strip():
+            return grants
+        used = set(self.legacy_tokens)
+        for entry in self.api_device_tokens.split(","):
+            name, _, token = entry.strip().partition("=")
+            if (
+                not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", name)
+                or not re.fullmatch(r"[a-zA-Z0-9._~+/-]+=*", token)
+                or name in grants or token in used
+            ):
+                raise ValueError("API_DEVICE_TOKENS requires unique device=token entries.")
+            grants[name] = token
+            used.add(token)
+        return grants
+
+    @property
+    def bearer_tokens(self) -> list[str]:
+        return [*self.legacy_tokens, *self.device_tokens.values()]
 
     @property
     def cors_origins(self) -> list[str]:
@@ -196,6 +228,15 @@ class BackendSettings(BaseSettings):
         """
         explicit_mode = self.api_auth_mode.strip().lower()
         has_tokens = bool(self.bearer_tokens)
+        if explicit_mode not in {"", "bearer", "disabled", "local-open"}:
+            raise ValueError("Unknown API_AUTH_MODE.")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", self.api_instance_id) or self.api_instance_id in self.secret_values():
+            raise ValueError("API_INSTANCE_ID must be a non-secret instance identifier.")
+        if self.api_remote_enabled:
+            if not has_tokens or explicit_mode in {"disabled", "local-open"}:
+                raise ValueError("API_REMOTE_ENABLED requires Bearer authentication, including on loopback.")
+            if "*" in self.cors_origins:
+                raise ValueError("API_REMOTE_ENABLED does not allow wildcard CORS.")
 
         if explicit_mode == "bearer" and not has_tokens:
             raise ValueError(

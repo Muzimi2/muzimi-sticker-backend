@@ -3,8 +3,9 @@
 面向 Telegram 表情包分享频道 [t.me/muzimi2](https://t.me/muzimi2) 的 **纯后端服务（Pure Backend Service）+ CLI** 自动化生产、审阅修订与 Bot 辅助发布流水线。
 
 - **纯后端 API（`server/`）**：基于 FastAPI 提供 `/api/v1` REST API、**SSE 异步任务进度流**、**HTTP Range（206）媒体流式播放**、完整 **A2 审阅/退回/AI 与手动文案修订/自定义预览重绘**闭环，可直接对接 Android App 或任意移动端/桌面客户端（附 OpenAPI 3.1 规范：[docs/openapi.json](docs/openapi.json) 与客户端接入指南：[docs/api.md](docs/api.md)）。
+- **V2 API 与客户端**：新增可续传分片上传 `/api/v1/transfers`、显式贴纸批次 `/api/v1/workflows`、选题 `/api/v1/ideas`、永久发布档案与人工核对 `/api/v1/publications`、一次性预检 `preflight_id` 与贴纸包同步核对 `/api/v1/packs/{pack_id}/reconcile`；仓库内 `client/` 提供 Android / Windows KMP 客户端，支持主地址 + 远程 HTTPS 双地址档案与独立设备令牌。当前静态 OpenAPI 共 **50 条路径 / 53 个操作 / 76 个 Schema**；安全远程部署与核对见 [docs/remote-access.md](docs/remote-access.md)。
 - **CLI 100% 兼容**：全部 4 个生产阶段均保留独立 CLI 入口，便于本机批处理、断点续跑与调试。
-- **人工审批发布红线**：所有远端 Telegram 写操作（贴纸包上传/同步、频道发帖）默认走 **Dry-Run 预览**，CLI 必须显式 `--execute`、API 必须同时显式传入 `execute=true` 与 `confirm=true` 才会执行；严禁提交或泄露 `.env` 凭据。
+- **人工审批发布红线**：所有远端 Telegram 写操作（贴纸包上传/同步、频道发帖）默认走 **Dry-Run 预览**，CLI 必须显式 `--execute`、API 必须同时显式传入 `execute=true` 与 `confirm=true` 并携带一次性预检编号才会执行；结果不确定时锁定自动重试并需人工核对；严禁提交或泄露 `.env` 凭据。
 
 ## 系统架构与模块总览
 
@@ -23,7 +24,7 @@ flowchart LR
 
 | 模块 / 阶段 | 目录 | 状态 | 核心能力与产出 |
 | :--- | :--- | :--- | :--- |
-| **纯后端服务与审阅 API** | `server/` | 已落地 | FastAPI REST + SSE 异步任务队列、GIF/图片/ZIP 直传入口（`POST /api/v1/pipeline/collect/upload`）、RTX 4060 单卡 GPU 互斥锁、HTTP Range 206 媒体流、A2 审阅/退回/AI 文案修订/预览重绘、Fail-Fast Bearer 鉴权与双确认发布门禁 |
+| **纯后端服务与审阅 API** | `server/` | 已落地 | FastAPI REST + SSE 异步任务队列、GIF/图片/ZIP 直传与 V2 可续传分片上传（`/api/v1/transfers`）、本地批次工作流（`/api/v1/workflows`）、选题与发布档案（`/api/v1/ideas`、`/api/v1/publications`）、RTX 4060 单卡 GPU 互斥锁、HTTP Range 206 媒体流、A2 审阅/退回/AI 文案修订/预览重绘、Fail-Fast Bearer 鉴权、设备令牌与双确认/一次性预检发布门禁 |
 | **1. 资源搜集与清洗** | `collect/` | 已落地 | 东方表情包元数据抓取 + **用户直传 GIF/WebP/PNG/JPG/APNG 与 ZIP 包入库**（`manual_ingest.py`）、并发下载、SHA-256 / dHash 去重、春也多信号版本分类与 CSV 台账汇总 |
 | **2. 超分与 WebM 压制** | `convert/` | 已落地 | GPU 神经超分（官方 Real-CUGAN）、运动补偿时域去闪烁（`hybrid_mc`）、Voronoi Alpha Bleeding、2-pass VP9 闭环压制与 7 项 `ffprobe` 门禁、三段解耦加速流水线 |
 | **3. 打标、建包与同步** | `pack/` + `tagger/` | 已落地 | 纯视觉打标模型（`haruya_emoji_v1`）、人工模板真值对齐、核心版本两两组合（1–2 版/包）+ 主题整包顺延不拆散的自动编包、Emoji 情绪置顶排序、Bot API 断点同步（含远端标题与排序对齐）与 CSV 索引 |
@@ -50,11 +51,14 @@ Telegram stikers/
 │   ├── jobs.py               # 持久化异步任务队列（CPU/IO 池 + GPU 单卡互斥 + SSE 实时推送与断线重放）
 │   ├── media.py              # LIBRARY_ROOT 安全路径防穿越校验 + HTTP Range (206) 流式传输
 │   ├── copy_reviser.py       # AI 文案修订（Gemini / OpenAI-compat / 离线兜底）+ Telegram HTML 校验
-│   ├── services/             # pipeline_service / review_service / pack_service 业务编排
-│   └── routers/              # health / jobs / drafts / packs / media REST+SSE 路由
+│   ├── workflow.py           # V2 本地批次工作流（转换→离线分组→manifest→本地草稿，不写 Telegram）
+│   ├── services/             # pipeline / review / pack / publication / transfer / template / analytics 业务编排
+│   └── routers/              # health / jobs / drafts / packs / media / analytics / transfers / editorial 路由
+├── client/                   # Android / Windows KMP 客户端（双地址连接、审核台、任务中心、可续传上传）
 ├── docs/
-│   ├── api.md                # Android / 客户端 REST + SSE + HTTP Range 完整接入指南
-│   ├── openapi.json          # 导出的 OpenAPI 3.1 静态契约（供 Retrofit / 代码生成使用）
+│   ├── api.md                # Android / 客户端 REST + SSE + HTTP Range 完整接入指南（含 V2）
+│   ├── remote-access.md      # PC FastAPI + 可选 FRP HTTPS 中转、设备令牌、双地址与核对限制
+│   ├── openapi.json          # 导出的 OpenAPI 3.1 静态契约（50 路径 / 53 操作 / 76 Schema）
 │   ├── environment.md        # 本机软硬件环境、依赖清单、模型权重与工具手册
 │   ├── emoji_tagger_plan.md  # 春也纯视觉多帧 Emoji 分类模型技术方案与实测记录
 │   └── adr/                  # 架构决策记录（技术选型与避坑拍板档案）
@@ -76,7 +80,7 @@ Telegram stikers/
 ├── tests/                    # pytest 单元测试与后端全链路回归测试
 ├── models/                   # 本地 AI 模型权重（不入 Git：upscale/ 与 tagger/）
 └── library/                  # 表情包资产总库与台账（不入 Git）
-    ├── catalog.sqlite        # 全局 SQLite 台账（6 张业务表 + 4 张后端任务/审阅表）
+    ├── catalog.sqlite        # 全局 SQLite 台账（业务表 + 后端任务/审阅/选题/发布档案/工作流/统计表）
     ├── _inbox/               # 临时收件箱、下载暂存与训练数据集（媒体 API 禁止访问）
     ├── _collections/         # 跨角色混搭合集
     └── <作品>/<子作品>/<角色>/<画师>/[<版本>/]
@@ -118,15 +122,19 @@ uv run python -m server --export-openapi docs/openapi.json
 
 服务启动后可访问：
 - 交互式 Swagger 文档：`http://127.0.0.1:8000/docs`
-- 实时 OpenAPI 3.1 JSON：`http://127.0.0.1:8000/openapi.json`（32 个 `/api/v1` 端点，含 `POST /api/v1/pipeline/collect/upload` 直传 GIF/图片/ZIP 并支持 `auto_convert=true` 一键衔接阶段 2 转码）
+- 实时 OpenAPI 3.1 JSON：`http://127.0.0.1:8000/openapi.json`（当前 **50 条路径 / 53 个操作 / 76 个 Schema**，含 `POST /api/v1/pipeline/collect/upload` 直传 GIF/图片/ZIP 与 `auto_convert=true` 衔接阶段 2 转码、只读模板预览 `POST /api/v1/drafts/{draft_key}/template-preview`、扩展 B 运营统计 `/api/v1/analytics/*`，以及 V2 `/api/v1/transfers`、`/api/v1/workflows`、`/api/v1/ideas`、`/api/v1/publications` 与 `/api/v1/packs/{pack_id}/reconcile`）
 - 完整客户端接入与审阅流指南：[docs/api.md](docs/api.md)
+- 双地址远程访问与 FRP HTTPS 安全部署说明：[docs/remote-access.md](docs/remote-access.md)
 
 ### 安全与发布红线说明
 
-- **非回环地址强制鉴权（Fail-Fast）**：默认 `BACKEND_HOST=127.0.0.1` 允许本地开发模式；若配置为 `0.0.0.0`、局域网 IP 或 Tailscale IP，则必须在 `.env` 中配置 `API_BEARER_TOKEN`（或 `API_BEARER_TOKENS`），否则后端将直接拒绝启动。
-- **凭据严格隔离**：`.env`、`.env.*`（除 `!.env.example`）、`*.session`、`library/`、`models/`、`*.sqlite*` 均被 `.gitignore` 严格忽略；服务端状态接口与异常日志自动脱敏，绝不输出任何 Token 或 API Key。
-- **双确认人工发布门禁**：`POST /api/v1/drafts/{draft_key}/publish` 与 `POST /api/v1/packs/{pack_id}/sync` 默认均为 Dry-Run（`execute=false`），仅当客户端同时显式传入 `execute=true` 且 `confirm=true` 时才调用 Telegram Bot 写接口；若贴纸包内容被编辑，关联草稿会自动标记 `is_stale=true` 防止误发旧预览。
+- **非回环地址强制鉴权（Fail-Fast）**：默认 `BACKEND_HOST=127.0.0.1` 在无令牌时仅允许直连回环的 `local-open` 开发模式（带代理转发头或非回环 Host 即拒绝免鉴权）；若配置为 `0.0.0.0`、局域网 IP 或 Tailscale IP，则必须配置 `API_BEARER_TOKEN` / `API_BEARER_TOKENS` 或 `API_DEVICE_TOKENS`。远程/FRP 部署必须设置 `API_REMOTE_ENABLED=true`、`API_AUTH_MODE=bearer` 与固定非敏感 `API_INSTANCE_ID`，此时即使监听回环也强制 Bearer，且禁止 `local-open` 与通配 CORS。
+- **设备令牌与双地址核对**：`API_DEVICE_TOKENS` 使用逗号分隔的 `device=token`（设备名与令牌均唯一，不复用旧版令牌），每个设备映射独立 actor `device:<name>`；旧版共享令牌均映射 `user`。客户端双地址档案分别保存主地址/远程 HTTPS 地址的令牌，保存或连接测试时核对两端 `/api/v1/health` 与 `/api/v1/status` 的 `instance_id` 一致并固定；详见 [docs/remote-access.md](docs/remote-access.md)。
+- **凭据严格隔离**：`.env`、`.env.*`（除 `!.env.example`）、`*.session`、`library/`、`models/`、`*.sqlite*` 均被 `.gitignore` 严格忽略；服务端状态接口与异常日志自动脱敏，绝不输出任何 Token 或 API Key。不要把 FastAPI `/docs`、`/redoc`、`/openapi.json` 直接公开；不要让 `local-open` 或本机免鉴权服务置于 FRP/反代之后。
+- **双确认 + 一次性预检人工发布门禁**：`POST /api/v1/drafts/{draft_key}/publish` 与 `POST /api/v1/packs/{pack_id}/sync` 默认均为 Dry-Run（`execute=false`），有效 dry-run 返回一次性 `preflight_id`（300 秒内绑定 actor 与内容快照）；仅当同时显式传入 `execute=true`、`confirm=true` 及同一 `preflight_id` 时才调用 Telegram Bot 写接口。结果超时/断线等不确定时进入 `uncertain` 并锁定自动重试，需人工核对后调用 `/api/v1/publications/{publication_id}/reconcile` 或 `/api/v1/packs/{pack_id}/reconcile`；若贴纸包内容被编辑，关联草稿会自动标记 `is_stale=true` 防止误发旧预览。
+- **工作流与断点恢复边界**：`/api/v1/workflows` 仅处理显式选择的贴纸（最多 500）、只做本地转换/离线启发式分组/manifest/草稿，不写 Telegram；未知分类条目需 `/confirm`，仅失败或待确认项可 `/retry`。服务端重启会将遗留任务与工作流标记 `failed`，不会自动续跑；V2 分片上传按 actor 隔离并 24 小时过期，主/远程地址使用不同令牌时对应不同 actor，分片必须在原地址/原令牌续传，切换后只能从零重传。详见 [docs/api.md](docs/api.md) 与 [docs/remote-access.md](docs/remote-access.md)。
 - **RTX 4060 显存保护**：涉及 GPU 超分或本地视觉打标的异步任务自动进入单 Worker GPU 互斥队列，避免并发争抢 8 GB 显存导致 Windows WDDM 溢出。
+- **运营统计边界（扩展 B）**：`/api/v1/analytics/*` 仅接收用户自有脱敏聚合快照，不自动抓取、不读任意文件、不保存身份明细；缺失指标保持 `null`，冲突重复拒绝，事务去重并保留历史。建议只读且区分规则与显式请求的可选 AI，不修改排序、封面或发布状态。
 
 ---
 
@@ -207,6 +215,7 @@ uv run python -m draft.publish send --artist 春也Haruya --character 芙兰朵�
 ## 相关文档
 
 - 纯后端 API 接入与 Android 审阅流指南：[docs/api.md](docs/api.md)
+- 远程访问、FRP HTTPS 中转、设备令牌与双地址核对：[docs/remote-access.md](docs/remote-access.md)
 - 导出的 OpenAPI 3.1 静态规范：[docs/openapi.json](docs/openapi.json)
 - 环境变量模板（安全无密钥）：[.env.example](.env.example)
 - 本机环境、依赖与模型权重手册：[docs/environment.md](docs/environment.md)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -76,7 +77,73 @@ CREATE TABLE IF NOT EXISTS job_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_job_events_job_id ON job_events(job_id, event_id);
+
+CREATE TABLE IF NOT EXISTS workflows (
+    workflow_id TEXT PRIMARY KEY,
+    job_id TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    upscale TEXT NOT NULL,
+    antiflicker TEXT NOT NULL,
+    idea_id TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    error_msg TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS workflow_items (
+    workflow_id TEXT NOT NULL,
+    sticker_id INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    stage TEXT NOT NULL DEFAULT 'queued',
+    artist TEXT NOT NULL DEFAULT '',
+    character TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT '',
+    error_msg TEXT NOT NULL DEFAULT '',
+    pack_id TEXT NOT NULL DEFAULT '',
+    draft_key TEXT NOT NULL DEFAULT '',
+    raw_artist TEXT NOT NULL DEFAULT '',
+    raw_character TEXT NOT NULL DEFAULT '',
+    classification_source TEXT NOT NULL DEFAULT '',
+    classification_confidence REAL NOT NULL DEFAULT 0.0,
+    classification_evidence_json TEXT NOT NULL DEFAULT '{}',
+    PRIMARY KEY(workflow_id, sticker_id),
+    FOREIGN KEY(workflow_id) REFERENCES workflows(workflow_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_workflow_items_status ON workflow_items(workflow_id, status);
+CREATE INDEX IF NOT EXISTS idx_workflows_created ON workflows(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS workflow_aliases (
+    alias_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    alias_artist TEXT NOT NULL DEFAULT '',
+    alias_character TEXT NOT NULL DEFAULT '',
+    canonical_artist TEXT NOT NULL,
+    canonical_character TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT '',
+    normalize_hint TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS workflow_classification_templates (
+    template_id TEXT PRIMARY KEY,
+    name_pattern TEXT NOT NULL,
+    artist TEXT NOT NULL,
+    character TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
+
+_WORKFLOW_ITEMS_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("raw_artist", "TEXT NOT NULL DEFAULT ''"),
+    ("raw_character", "TEXT NOT NULL DEFAULT ''"),
+    ("classification_source", "TEXT NOT NULL DEFAULT ''"),
+    ("classification_confidence", "REAL NOT NULL DEFAULT 0.0"),
+    ("classification_evidence_json", "TEXT NOT NULL DEFAULT '{}'"),
+)
 
 _CHANNEL_POSTS_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
     ("is_stale", "INTEGER NOT NULL DEFAULT 0"),
@@ -110,6 +177,143 @@ def _apply_backend_migrations(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE channel_posts ADD COLUMN {col_name} {col_ddl}")
 
     conn.executescript(BACKEND_SCHEMA_SQL)
+    workflow_cols = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(workflow_items)").fetchall()
+    }
+    for col_name, col_ddl in _WORKFLOW_ITEMS_EXTRA_COLUMNS:
+        if col_name not in workflow_cols:
+            conn.execute(f"ALTER TABLE workflow_items ADD COLUMN {col_name} {col_ddl}")
+    _apply_analytics_migrations(conn)
+
+    # Keep editorial tables available to read/write connections without running
+    # startup approval recovery on every connection.
+    from server.services.publication_service import ensure_tables as ensure_editorial_tables
+
+    ensure_editorial_tables(conn)
+
+
+ANALYTICS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS analytics_snapshots (
+    snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_key TEXT NOT NULL,
+    semantics TEXT NOT NULL,
+    captured_at_utc TEXT NOT NULL,
+    window_start_utc TEXT NOT NULL DEFAULT '',
+    window_end_utc TEXT NOT NULL DEFAULT '',
+    metrics_json TEXT NOT NULL DEFAULT '{}',
+    content_hash TEXT NOT NULL,
+    imported_at TEXT NOT NULL DEFAULT ''
+)
+"""
+
+# Additive columns for backward-compatible migration of pre-existing analytics tables.
+_ANALYTICS_EXTRA_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("source", "TEXT NOT NULL DEFAULT ''"),
+    ("entity_type", "TEXT NOT NULL DEFAULT ''"),
+    ("entity_key", "TEXT NOT NULL DEFAULT ''"),
+    ("semantics", "TEXT NOT NULL DEFAULT 'cumulative'"),
+    ("captured_at_utc", "TEXT NOT NULL DEFAULT ''"),
+    ("window_start_utc", "TEXT NOT NULL DEFAULT ''"),
+    ("window_end_utc", "TEXT NOT NULL DEFAULT ''"),
+    ("metrics_json", "TEXT NOT NULL DEFAULT '{}'"),
+    ("content_hash", "TEXT NOT NULL DEFAULT ''"),
+    ("imported_at", "TEXT NOT NULL DEFAULT ''"),
+)
+
+
+def analytics_content_hash(
+    *,
+    source: str,
+    entity_type: str,
+    entity_key: str,
+    semantics: str,
+    captured_at_utc: str,
+    window_start_utc: str,
+    window_end_utc: str,
+    metrics: dict[str, Any],
+) -> str:
+    """Compute a canonical content hash for dedupe/conflict detection."""
+    canonical = {
+        "source": source,
+        "entity_type": entity_type,
+        "entity_key": entity_key,
+        "semantics": semantics,
+        "captured_at_utc": captured_at_utc,
+        "window_start_utc": window_start_utc,
+        "window_end_utc": window_end_utc,
+        "metrics": {str(k): int(v) for k, v in sorted(metrics.items()) if v is not None},
+    }
+    blob = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _apply_analytics_migrations(conn: sqlite3.Connection) -> None:
+    """Create or additively migrate analytics tables while preserving historical rows."""
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'analytics_snapshots'"
+    ).fetchone()
+    if exists is None:
+        conn.execute(ANALYTICS_SCHEMA_SQL)
+    else:
+        existing_cols = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(analytics_snapshots)").fetchall()
+        }
+        for col_name, col_ddl in _ANALYTICS_EXTRA_COLUMNS:
+            if col_name not in existing_cols:
+                conn.execute(f"ALTER TABLE analytics_snapshots ADD COLUMN {col_name} {col_ddl}")
+
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_analytics_snapshots_legacy_pending
+        ON analytics_snapshots(snapshot_id)
+        WHERE content_hash = '' OR imported_at = ''
+        """
+    )
+    legacy_rows = conn.execute(
+        """
+        SELECT snapshot_id, source, entity_type, entity_key, semantics,
+               captured_at_utc, window_start_utc, window_end_utc,
+               metrics_json, content_hash, imported_at
+        FROM analytics_snapshots
+        WHERE content_hash = '' OR imported_at = ''
+        """
+    ).fetchall()
+    for row in legacy_rows:
+        try:
+            parsed_metrics = json.loads(row["metrics_json"] or "{}")
+        except Exception:
+            parsed_metrics = {}
+        if not isinstance(parsed_metrics, dict):
+            parsed_metrics = {}
+        content_hash = str(row["content_hash"] or "") or analytics_content_hash(
+            source=str(row["source"] or ""),
+            entity_type=str(row["entity_type"] or ""),
+            entity_key=str(row["entity_key"] or ""),
+            semantics=str(row["semantics"] or "cumulative"),
+            captured_at_utc=str(row["captured_at_utc"] or ""),
+            window_start_utc=str(row["window_start_utc"] or ""),
+            window_end_utc=str(row["window_end_utc"] or ""),
+            metrics=parsed_metrics,
+        )
+        imported_at = str(row["imported_at"] or "") or str(row["captured_at_utc"] or "")
+        conn.execute(
+            "UPDATE analytics_snapshots SET content_hash = ?, imported_at = ? WHERE snapshot_id = ?",
+            (content_hash, imported_at, int(row["snapshot_id"])),
+        )
+
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_analytics_snapshots_identity
+        ON analytics_snapshots(
+            source, entity_type, entity_key, semantics,
+            captured_at_utc, window_start_utc, window_end_utc
+        )
+        """
+    )
 
 
 def connect_backend_db(db_path: Path = CATALOG_DB) -> sqlite3.Connection:
@@ -123,9 +327,11 @@ def connect_backend_db(db_path: Path = CATALOG_DB) -> sqlite3.Connection:
 
 
 def init_backend_db(db_path: Path = CATALOG_DB) -> None:
-    """Initialize all catalog, draft, and backend tables/columns idempotently."""
-    with write_tx(db_path):
-        pass
+    """Initialize all tables and recover interrupted remote approvals in one startup transaction."""
+    with write_tx(db_path) as conn:
+        from server.services.publication_service import ensure_schema
+
+        ensure_schema(conn)
 
 
 @contextmanager

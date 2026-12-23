@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import hmac
+from ipaddress import ip_address
+import re
 from typing import Literal
 
 from fastapi import Header, HTTPException, Request, status
@@ -41,14 +43,37 @@ def _extract_bearer_token(authorization: str | None) -> str | None:
     return token or None
 
 
-def _matches_any_token(candidate: str, configured_tokens: list[str]) -> bool:
-    """Constant-time comparison across all configured Bearer tokens."""
+def _direct_loopback(request: Request) -> bool:
+    """Headers can disqualify an open request, never establish trust in its peer."""
+    if request.client is None:
+        return False
+    try:
+        if not ip_address(request.client.host).is_loopback:
+            return False
+    except ValueError:
+        return False
+    hosts = request.headers.getlist("host")
+    if len(hosts) != 1 or not re.fullmatch(
+        r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", hosts[0].lower()
+    ):
+        return False
+    return not any(
+        name in {"forwarded", "via", "x-real-ip", "cf-connecting-ip"} or name.startswith("x-forwarded-")
+        for name in request.headers
+    )
+
+
+def _bearer_actor(candidate: str, settings: BackendSettings) -> str | None:
+    """Check every grant without exposing the token or using it as an actor ID."""
     cand_bytes = candidate.encode("utf-8")
-    matched = False
-    for expected in configured_tokens:
+    actor = None
+    for expected in settings.legacy_tokens:
         if hmac.compare_digest(cand_bytes, expected.encode("utf-8")):
-            matched = True
-    return matched
+            actor = "user"
+    for name, expected in settings.device_tokens.items():
+        if hmac.compare_digest(cand_bytes, expected.encode("utf-8")):
+            actor = f"device:{name}"
+    return actor
 
 
 def require_auth(
@@ -65,7 +90,11 @@ def require_auth(
     explicit_mode = settings.api_auth_mode.strip().lower()
 
     if not configured_tokens:
-        if settings.is_loopback and explicit_mode != "bearer":
+        if (
+            settings.is_loopback and not settings.api_remote_enabled
+            and explicit_mode in {"", "local-open", "disabled"}
+            and _direct_loopback(request)
+        ):
             return AuthContext(authenticated=True, mode="local-open", actor="local-dev")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -74,14 +103,15 @@ def require_auth(
         )
 
     candidate = _extract_bearer_token(authorization)
-    if not candidate or not _matches_any_token(candidate, configured_tokens):
+    actor = _bearer_actor(candidate, settings) if candidate and len(request.headers.getlist("authorization")) == 1 else None
+    if actor is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or missing Bearer token.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    return AuthContext(authenticated=True, mode="bearer", actor="user")
+    return AuthContext(authenticated=True, mode="bearer", actor=actor)
 
 
 def require_execute_confirmation(

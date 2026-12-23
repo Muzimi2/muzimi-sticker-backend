@@ -155,6 +155,45 @@ def restore_haruya_ground_truth(
     return stats
 
 
+WORKFLOW_PACK_SLUG_MAX_LEN = 20
+
+
+def build_workflow_pack_slug(
+    base_slug: str,
+    namespace: str,
+    rows: list[dict[str, Any]],
+) -> str:
+    """Build a deterministic, Telegram-safe pack slug scoped to a workflow and sticker set.
+
+    The readable part is bounded so the trailing 12-hex identity token survives
+    `_by_<bot_username>` / `_vN` suffixing under Telegram's 64-character pack-name limit.
+    Same batch + same sticker set -> stable slug for retries; different batch or different
+    sticker set -> different slug, preventing draft/manifest/short-name collisions.
+    """
+    item_keys: list[str] = []
+    for row in rows:
+        sid = row.get("sticker_id")
+        if sid is not None:
+            item_keys.append(f"sid:{int(sid)}")
+        else:
+            item_keys.append(f"key:{row.get('item_key') or row.get('webm_path')}")
+    canonical = json.dumps(
+        {
+            "namespace": str(namespace),
+            "base_slug": str(base_slug),
+            "items": sorted(set(item_keys)),
+        },
+        ensure_ascii=True,
+        separators=(",", ":"),
+        sort_keys=True,
+    )
+    token = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+    readable = sanitize_pack_slug(str(base_slug), fallback="wf")
+    max_readable = max(1, WORKFLOW_PACK_SLUG_MAX_LEN - 1 - len(token))
+    readable = readable[:max_readable].rstrip("_") or "wf"
+    return sanitize_pack_slug(f"{readable}_{token}", fallback=f"wf_{token}")
+
+
 def _derive_manifest_path(
     webm_paths: list[Path],
     *,
@@ -284,6 +323,7 @@ def plan_batch_packs(
     versions: list[str] | None = None,
     work_minor: str | None = None,
     sticker_ids: list[int] | None = None,
+    manifest_namespace: str | None = None,
     bot_username: str | None = None,
     channel_tag: str = DEFAULT_CHANNEL_TAG,
     auto_tag: bool = False,
@@ -372,6 +412,22 @@ def plan_batch_packs(
 
         _dedupe_bundle_titles_and_paths(pack_specs)
         _resolve_unique_slugs(pack_specs)
+        if manifest_namespace:
+            # Scope pack identity + manifest path to the workflow and exact sticker set.
+            # Keep the required `manifest.json` leaf name for publish/sync guards, and
+            # nest under the unique base_slug so discovery/lookup/preview paths never merge.
+            raw_namespace = str(manifest_namespace)
+            safe_namespace = sanitize_path_segment(raw_namespace, fallback="workflow")
+            for spec in pack_specs:
+                spec["base_slug"] = build_workflow_pack_slug(
+                    spec["base_slug"], raw_namespace, spec["rows"]
+                )
+                spec["manifest_path"] = (
+                    spec["manifest_path"].parent
+                    / safe_namespace
+                    / spec["base_slug"]
+                    / spec["manifest_path"].name
+                )
 
         stats = {"packs": 0, "stickers": 0, "auto_tagged": 0, "missing_tags": 0, "cleaned_stale": 0}
         emitted: list[dict[str, Any]] = []

@@ -13,6 +13,7 @@ from server.schemas import (
     PackListResponse,
     PackSyncRequest,
     PackSyncResponse,
+    ReconcilePackRequest,
     StickerListResponse,
     StickerTagPatchRequest,
     StickerTagPatchResponse,
@@ -93,7 +94,14 @@ def sync_pack(
 ) -> PackSyncResponse:
     settings = get_settings(request)
     job_manager = get_job_manager(request)
-    return pack_service.sync_pack(settings, job_manager, pack_id, payload)
+    return pack_service.sync_pack(settings, job_manager, pack_id, payload, actor=_auth.actor)
+
+
+@router.post("/packs/{pack_id}/reconcile", summary="Record manual verification without re-running a sync")
+def reconcile_sync(pack_id: str, request: Request, payload: ReconcilePackRequest,
+                   auth: AuthContext = Depends(require_auth)) -> dict[str, bool]:
+    pack_service.reconcile_sync(get_settings(request), pack_id, payload, actor=auth.actor)
+    return {"ok": True}
 
 
 @router.get("/stickers", response_model=StickerListResponse, summary="List catalog stickers and tag review status")

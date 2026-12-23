@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import csv
+from hashlib import sha256
 import io
+from tempfile import TemporaryDirectory
+import time
 import json
 import os
 from pathlib import Path
@@ -31,6 +34,9 @@ from server.db import (
     write_tx,
 )
 from server.jobs import JobManager
+from server.media import resolve_safe_library_path
+from server.services import publication_service as ledger
+from shared.tg_client import TelegramStickerBotClient
 from server.schemas import (
     PackDetailResponse,
     PackItemOut,
@@ -40,6 +46,7 @@ from server.schemas import (
     PackSummary,
     PackSyncRequest,
     PackSyncResponse,
+    ReconcilePackRequest,
     StickerListResponse,
     StickerMediaUrls,
     StickerOut,
@@ -336,69 +343,212 @@ def patch_pack_items(
     )
 
 
-def sync_pack(
-    settings: BackendSettings,
-    job_manager: JobManager,
-    pack_id: str,
-    req: PackSyncRequest,
-) -> PackSyncResponse:
-    require_execute_confirmation(
-        req.execute,
-        req.confirm,
-        action_name=f"sync pack '{pack_id}' to Telegram",
-    )
+def _sync_version(settings: BackendSettings, conn: Any, entry: dict[str, Any], options: dict[str, bool],
+                  *, frozen: Path | None = None) -> str:
+    """Bind the full local plan, including prior sync state which drives update/delete decisions."""
+    path = entry["manifest_path"]
+    manifest_hash = ledger.manifest_digest(settings, path)
+    manifest = load_manifest(path)
+    if manifest != entry["manifest"]:
+        raise HTTPException(409, "Manifest changed; repeat preflight.")
+    names = [v["short_name"] for v in entry["volumes"]]
+    if not names or not all(names):
+        raise HTTPException(409, "Cannot review a sync without a resolved Telegram pack name.")
+    versions = []
+    for name in names:
+        pack = conn.execute("SELECT * FROM tg_packs WHERE pack_name=?", (name,)).fetchone()
+        items = conn.execute("SELECT * FROM tg_pack_items WHERE pack_name=? ORDER BY item_key", (name,))
+        versions.append([name, dict(pack) if pack else None, [dict(item) for item in items]])
+    hashes = []
+    for idx, item in enumerate(manifest["items"]):
+        if item.get("excluded"):
+            continue
+        webm = resolve_safe_library_path(item["webm_path"], settings.library_root)
+        if webm.suffix.lower() != ".webm" or not 0 < webm.stat().st_size <= 256 * 1024:
+            raise ValueError("Invalid WebM.")
+        data = webm.read_bytes()
+        hashes.append(sha256(data).hexdigest())
+        if frozen:
+            copy = frozen.parent / f"{idx}.webm"
+            copy.write_bytes(data)
+            item["webm_path"] = str(copy)
+    if frozen:
+        # The uploader rewrites its input on completion; never let it overwrite an
+        # editor's newer version, nor read mutable WebMs after the job was approved.
+        pack = manifest["pack"]
+        manifest["pack"] = {key: pack[key] for key in ("base_slug", "title", "bot_username", "cover_item_key", "max_per_pack") if key in pack}
+        frozen.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+    return ledger.digest([str(path), manifest_hash, hashes, versions, options,
+                          os.environ.get("TG_OWNER_USER_ID", "")])
 
+
+def _sync_target(entry: dict[str, Any]) -> str:
+    return entry["summary"].pack_id.lower()
+
+
+def sync_pack(settings: BackendSettings, job_manager: JobManager, pack_id: str,
+              req: PackSyncRequest, *, actor: str = "user") -> PackSyncResponse:
+    require_execute_confirmation(req.execute, req.confirm, action_name="sync pack to Telegram")
+    if not req.execute and req.confirm:
+        raise HTTPException(400, "Review with execute=false and confirm=false first.")
     entry = _find_pack_entry(settings, pack_id)
-    mpath: Path = entry["manifest_path"]
+    mpath = entry["manifest_path"]
+    target = _sync_target(entry)
+    options = req.model_dump(exclude={"execute", "confirm", "preflight_id"})
+    with write_tx(settings.catalog_db) as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        conn.execute("""DELETE FROM remote_approvals WHERE kind='sync' AND target=? AND phase='queued'
+                      AND (expires_at<=? OR preflight_id IN (SELECT json_extract(params_json,'$.preflight_id')
+                          FROM jobs WHERE status IN ('cancelled','failed') AND action='sync_packs'))""",
+                     (target, time.time()))
+        ledger.check_available(conn, "sync", target)
+        if not req.execute:
+            ledger.record_check(conn, "sync", target, actor, "")
+        try:
+            fingerprint = _sync_version(settings, conn, entry, options)
+        except (OSError, ValueError, KeyError) as exc:
+            if req.execute:
+                raise HTTPException(409, "Sync inputs missing or changed.") from exc
+            return PackSyncResponse(pack_id=pack_id, dry_run=True, executed=False, valid=False,
+                                    warnings=["Manifest or active WebM missing, unsafe or invalid."])
+        if req.execute:
+            pid = ledger.consume(conn, "sync", target, actor, fingerprint, req.preflight_id)
 
     if not req.execute:
-        res = sync_manifest_to_telegram(
-            mpath,
-            client=None,
-            owner_user_id=None,
-            db_path=settings.catalog_db,
-            execute=False,
-            sync_updates=req.sync_updates,
-            upload_thumbnail=req.upload_thumbnail,
-            require_reviewed=req.require_reviewed,
-            skip_ffprobe=req.skip_ffprobe,
+        res = sync_manifest_to_telegram(mpath, client=None, owner_user_id=None, db_path=settings.catalog_db,
+                                        execute=False, **options)
+        valid = res.get("ok") is True and not res.get("errors") and (
+            [v.get("short_name") for v in res.get("volumes", [])] == [v["short_name"] for v in entry["volumes"]]
         )
-        return PackSyncResponse(
-            pack_id=pack_id,
-            dry_run=True,
-            executed=False,
-            valid=bool(res.get("ok")),
-            summary=res,
-            warnings=list(res.get("errors") or []),
-            job=None,
-        )
-
+        pid = None
+        if valid:
+            with write_tx(settings.catalog_db) as conn:
+                if _sync_version(settings, conn, entry, options) != fingerprint:
+                    raise HTTPException(409, "Sync inputs changed during preflight.")
+                pid = ledger.record_check(conn, "sync", target, actor, fingerprint)
+        return PackSyncResponse(pack_id=pack_id, dry_run=True, executed=False, valid=valid,
+                                preflight_id=pid, summary=res if valid else {"ok": False},
+                                warnings=list(res.get("errors") or []))
     try:
-        job = job_manager.submit_job(
-            stage="pack",
-            action="sync_packs",
-            params={
-                "manifest_path": str(mpath),
-                "execute": True,
-                "sync_updates": req.sync_updates,
-                "upload_thumbnail": req.upload_thumbnail,
-                "require_reviewed": req.require_reviewed,
-                "skip_ffprobe": req.skip_ffprobe,
-            },
-            requires_gpu=False,
-        )
-    except KeyError as exc:
-        raise HTTPException(status_code=status.HTTP_501_NOT_IMPLEMENTED, detail=str(exc)) from exc
+        job = job_manager.submit_job(stage="pack", action="sync_packs", requires_gpu=False,
+            params={"manifest_path": str(mpath), "pack_id": target, "preflight_id": pid, "execute": True, **options})
+    except Exception:
+        with write_tx(settings.catalog_db) as conn:
+            conn.execute("DELETE FROM remote_approvals WHERE preflight_id=? AND phase='queued'", (pid,))
+        raise
+    return PackSyncResponse(pack_id=pack_id, dry_run=False, executed=True, valid=True,
+                            summary={"queued": True, "manifest_path": str(mpath)}, job=job)
 
-    return PackSyncResponse(
-        pack_id=pack_id,
-        dry_run=False,
-        executed=True,
-        valid=True,
-        summary={"queued": True, "manifest_path": str(mpath)},
-        warnings=[],
-        job=job,
-    )
+
+class _SingleAttemptBot(TelegramStickerBotClient):
+    """Latch transport failures even when the resumable CLI catches them per item."""
+    uncertain = False
+
+    def call_method(self, method: str, **kwargs: Any) -> Any:
+        if self.uncertain:
+            raise RuntimeError(ledger.UNCERTAIN)
+        try:
+            result = super().call_method(method, **kwargs)
+            if not method.startswith("get") and result is not True:
+                raise RuntimeError(ledger.UNCERTAIN)
+            return result
+        except Exception:
+            if not method.startswith("get"):
+                self.uncertain = True
+            raise
+
+
+def execute_approved_sync(settings: BackendSettings, params: dict[str, Any], progress_cb: Any,
+                          cancel_event: Any) -> dict[str, Any]:
+    """Worker gate: queued params alone are never authority to perform a write."""
+    target, pid = params.get("pack_id"), params.get("preflight_id")
+    if not target or not pid or params.get("execute") is not True:
+        raise ValueError("Missing sync approval.")
+    target = str(target).lower()
+    defaults = {
+        "sync_updates": True,
+        "require_reviewed": False,
+        "upload_thumbnail": False,
+        "skip_ffprobe": False,
+    }
+    options = {k: bool(params.get(k, default)) for k, default in defaults.items()}
+    entry = _find_pack_entry(settings, target)
+    requested_manifest = params.get("manifest_path")
+    if (
+        not requested_manifest
+        or Path(str(entry["manifest_path"])).resolve() != Path(str(requested_manifest)).resolve()
+        or _sync_target(entry) != target
+    ):
+        raise ValueError("Sync target changed.")
+    inbox = settings.library_root.resolve() / "_inbox"
+    if inbox.resolve() != inbox:
+        raise ValueError("Unsafe workspace.")
+    inbox.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=inbox) as temp:
+        frozen = Path(temp) / "reviewed.json"
+        progress_cb(0, 1, "Checking reviewed pack")
+        with write_tx(settings.catalog_db) as conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            fingerprint = _sync_version(settings, conn, entry, options, frozen=frozen)
+            if cancel_event.is_set() or not conn.execute("""UPDATE remote_approvals SET phase='sending'
+                WHERE kind='sync' AND target=? AND preflight_id=? AND phase='queued'
+                AND fingerprint=? AND expires_at>?""", (target, pid, fingerprint, time.time())).rowcount:
+                raise ValueError("Missing, expired or changed sync approval.")
+        if cancel_event.is_set():
+            with write_tx(settings.catalog_db) as conn:
+                conn.execute("DELETE FROM remote_approvals WHERE preflight_id=? AND phase='sending'", (pid,))
+            raise ValueError("Sync cancelled before any Telegram write.")
+        token = os.environ.get("TG_BOT_TOKEN", "").strip()
+        owner = os.environ.get("TG_OWNER_USER_ID", "")
+        bot = _SingleAttemptBot(token, max_retries=1) if token else None
+        ok = False
+        definite_failure = ""
+        res: dict[str, Any] = {}
+        try:
+            res = sync_manifest_to_telegram(frozen, client=bot, owner_user_id=int(owner) if owner.isdigit() else None,
+                                           bot_username=_effective_bot_username(entry["manifest"]),
+                                           db_path=settings.catalog_db, execute=True, **options)
+            errors = [str(e) for e in (res.get("errors") or []) if str(e).strip()]
+            if errors:
+                # upload_tg reports pre-send validation/configuration failures via
+                # non-empty errors; no Telegram write happened, so release the claim.
+                definite_failure = "; ".join(errors)
+            elif res.get("ok") is True and not (bot and bot.uncertain):
+                ok = True
+        except Exception:
+            definite_failure = ""
+        finally:
+            with write_tx(settings.catalog_db) as conn:
+                # Restore durable ledger paths; the CLI records paths of its immutable inputs.
+                conn.execute("UPDATE tg_packs SET manifest_path=? WHERE manifest_path=?",
+                             (str(entry["manifest_path"]), str(frozen)))
+                for i, item in enumerate(entry["manifest"]["items"]):
+                    if not item.get("excluded"):
+                        conn.execute("UPDATE tg_pack_items SET webm_path=? WHERE webm_path=?",
+                                     (item["webm_path"], str(frozen.parent / f"{i}.webm")))
+                if ok or definite_failure:
+                    conn.execute("DELETE FROM remote_approvals WHERE preflight_id=?", (pid,))
+                else:
+                    conn.execute("UPDATE remote_approvals SET phase='uncertain' WHERE preflight_id=?", (pid,))
+        if not ok:
+            if definite_failure:
+                raise RuntimeError(f"Sync failed before any Telegram write: {definite_failure}")
+            raise RuntimeError(ledger.UNCERTAIN)
+        progress_cb(1, 1, "Pack sync complete")
+        return {"ok": True, "execute": True, "results": [res]}
+
+
+def reconcile_sync(settings: BackendSettings, pack_id: str, req: ReconcilePackRequest, *, actor: str) -> None:
+    if not (req.confirm and req.checked):
+        raise HTTPException(400, "Confirm remote pack verification first.")
+    target = _sync_target(_find_pack_entry(settings, pack_id))
+    with write_tx(settings.catalog_db) as conn:
+        if not conn.execute("DELETE FROM remote_approvals WHERE kind='sync' AND target=? AND phase='uncertain'",
+                            (target,)).rowcount:
+            raise HTTPException(409, "No uncertain sync for this pack.")
+        add_review_event(conn, draft_key=f"pack:{target}", event_type="sync_reconciled", actor=actor)
 
 
 def export_packs_csv_text(

@@ -300,6 +300,11 @@ def register_pipeline_handlers(job_manager: JobManager, settings: BackendSetting
             raise ValueError("pack/sync_packs job requires 'manifest_path' or 'manifest_paths'.")
 
         execute = bool(params.get("execute", False))
+        if execute:
+            from server.services.pack_service import execute_approved_sync
+
+            return execute_approved_sync(settings, params, progress_cb, cancel_event)
+
         token = os.environ.get("TG_BOT_TOKEN", "").strip()
         owner_raw = params.get("owner_user_id") or os.environ.get("TG_OWNER_USER_ID") or "0"
         try:
@@ -439,3 +444,8 @@ def register_pipeline_handlers(job_manager: JobManager, settings: BackendSetting
     job_manager.register_handler("pack", "sync_packs", handle_pack_sync)
     job_manager.register_handler("draft", "build", handle_draft_build)
     job_manager.register_handler("draft", "rebuild_preview", handle_draft_rebuild_preview)
+
+    # Local batch workflow orchestration shares the persistent JobManager lifecycle.
+    from server.workflow import register_workflow_handler
+
+    register_workflow_handler(job_manager, settings)

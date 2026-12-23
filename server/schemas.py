@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # ---------------------------------------------------------------------------
 # Common Literal enums
@@ -49,6 +50,8 @@ CollectAction = Literal["fetch-metadata", "download", "organize", "classify-haru
 CollectUploadItemStatus = Literal["organized", "duplicate_skipped", "failed"]
 TagAction = Literal["tag", "restore-haruya-gt"]
 PublishMediaType = Literal["animated", "static", "text"]
+TemplateName = Literal["standard", "minimal", "collection"]
+TemplateMode = Literal["strict", "polish"]
 StickerMediaKind = Literal["webm", "raw", "keyframe"]
 DraftAssetName = Literal["preview_grid.mp4", "preview_grid.png", "post_draft.md"]
 
@@ -87,6 +90,7 @@ class StatusResponse(BaseModel):
 
     status: Literal["ok"] = "ok"
     auth_mode: Literal["bearer", "local-open"]
+    instance_id: str | None = None
     gpu_busy: bool = False
     bot_configured: bool = False
     llm_configured: bool = False
@@ -337,6 +341,43 @@ class DraftAIReviseResponse(BaseModel):
     event: ReviewEventOut | None = None
 
 
+class DraftTemplatePreviewRequest(BaseModel):
+    """Read-only server-locked template preview request (never saves or publishes)."""
+
+    template: TemplateName = "standard"
+    mode: TemplateMode = "strict"
+    feedback: str = Field(default="", max_length=2000)
+    provider: str | None = None
+    model: str | None = None
+
+
+class DraftTemplateLockedFields(BaseModel):
+    """Server-locked real metadata that every rendered template must preserve."""
+
+    character_name: str
+    artist_name: str
+    total_stickers: int
+    version_counts: dict[str, int] = Field(default_factory=dict)
+    pack_links: list[str] = Field(default_factory=list)
+    hashtags: list[str] = Field(default_factory=list)
+
+
+class DraftTemplatePreviewResponse(BaseModel):
+    """Read-only template preview result; persist via PUT /copy after human review."""
+
+    draft_key: str
+    template: TemplateName
+    mode: TemplateMode
+    original_html: str = ""
+    proposed_html: str
+    current_revision_id: int | None = None
+    locked_fields: DraftTemplateLockedFields
+    diff_summary: str = ""
+    model_used: str = ""
+    warnings: list[str] = Field(default_factory=list)
+    applied: bool = False
+
+
 class DraftRebuildPreviewRequest(BaseModel):
     """Parameters for rebuilding a single draft's preview grid."""
 
@@ -351,8 +392,11 @@ class DraftRebuildPreviewRequest(BaseModel):
 class DraftPublishRequest(BaseModel):
     """Channel publishing request (defaults to dry-run; live write requires execute=true AND confirm=true)."""
 
+    model_config = ConfigDict(extra="forbid", strict=True)
+
     execute: bool = False
     confirm: bool = False
+    preflight_id: str | None = Field(default=None, min_length=1, max_length=64)
     media_type: PublishMediaType = "animated"
     channel_id: str | None = None
     disable_notification: bool = False
@@ -365,6 +409,9 @@ class DraftPublishResponse(BaseModel):
     draft_key: str
     dry_run: bool
     executed: bool
+    valid: bool = False
+    preflight_id: str | None = None
+    publication_id: str | None = None
     status: str
     channel_id: str
     media_type: PublishMediaType
@@ -373,6 +420,94 @@ class DraftPublishResponse(BaseModel):
     message_ids: list[int] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     error_msg: str = ""
+
+
+IdeaStatus = Literal["planned", "in_progress", "done"]
+
+
+class IdeaPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    title: str = Field(default="", min_length=1, max_length=240)
+    notes: str = Field(default="", max_length=8000)
+    feedback: str = Field(default="", max_length=8000)
+    priority: Literal["low", "normal", "high"] = "normal"
+    publication_id: str = Field(default="", max_length=128)
+    batch_id: str = Field(default="", max_length=256)
+    draft_key: str = Field(default="", max_length=512)
+    status: IdeaStatus = "planned"
+    completion_note: str = Field(default="", max_length=4000)
+
+
+class IdeaCreate(IdeaPatch):
+    title: str = Field(min_length=1, max_length=240)
+
+
+class IdeaOut(IdeaCreate):
+    idea_id: str
+    created_at: str
+    updated_at: str
+    completed_at: str
+
+
+class IdeaListResponse(BaseModel):
+    items: list[IdeaOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class PublicationOut(BaseModel):
+    publication_id: str
+    draft_key: str
+    title: str
+    artist_name: str
+    character_name: str
+    channel_id: str
+    media_type: str
+    telegram_html: str = ""
+    sticker_count: int = 0
+    pack_names: list[str] = Field(default_factory=list)
+    pack_urls: list[str] = Field(default_factory=list)
+    message_ids: list[int] = Field(default_factory=list)
+    published_at: str
+    legacy: bool
+    media_url: str | None = None
+    media_urls: list[str] = Field(default_factory=list)
+    status: Literal["published", "uncertain"]
+    revision_id: int | None = None
+    version_breakdown: dict[str, int] = Field(default_factory=dict)
+    content_hash: str = ""
+
+
+class PublicationListResponse(BaseModel):
+    items: list[PublicationOut]
+    total: int
+    limit: int
+    offset: int
+
+
+class ReconcilePublicationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    confirm: bool
+    published: bool
+    message_ids: list[int] = Field(default_factory=list, max_length=10)
+
+    @model_validator(mode="after")
+    def validate_ids(self) -> "ReconcilePublicationRequest":
+        if self.published != bool(self.message_ids) or any(i <= 0 for i in self.message_ids):
+            raise ValueError("Only confirmed publications require positive Telegram message IDs.")
+        if len(self.message_ids) != len(set(self.message_ids)):
+            raise ValueError("Repeated message ID.")
+        return self
+
+
+class ReconcilePackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    confirm: bool
+    checked: bool
 
 
 class RevisionListResponse(BaseModel):
@@ -489,8 +624,11 @@ class PackItemsPatchResponse(BaseModel):
 class PackSyncRequest(BaseModel):
     """Telegram Bot API pack sync request (defaults to dry-run; live write requires execute=true AND confirm=true)."""
 
+    model_config = ConfigDict(extra="forbid", strict=True)
+
     execute: bool = False
     confirm: bool = False
+    preflight_id: str | None = Field(default=None, min_length=1, max_length=64)
     sync_updates: bool = True
     upload_thumbnail: bool = False
     require_reviewed: bool = False
@@ -504,6 +642,7 @@ class PackSyncResponse(BaseModel):
     dry_run: bool
     executed: bool
     valid: bool = True
+    preflight_id: str | None = None
     summary: dict[str, Any] = Field(default_factory=dict)
     warnings: list[str] = Field(default_factory=list)
     job: JobOut | None = None
@@ -669,3 +808,222 @@ class PipelineDraftBuildRequest(BaseModel):
     animated_duration_s: float = Field(default=3.0, ge=0.5, le=10.0)
     clean_stale: bool = False
     dry_run: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Analytics (Extension B) DTOs — user-owned sanitized aggregates only
+# ---------------------------------------------------------------------------
+
+AnalyticsSource = Literal["manual_import", "user_export", "mock_fixture"]
+AnalyticsEntityType = Literal["channel", "pack", "sticker"]
+AnalyticsSemantics = Literal["cumulative", "interval"]
+AnalyticsSuggestionOrigin = Literal["rule", "ai"]
+AnalyticsMode = Literal["rules", "ai"]
+AnalyticsAIStatus = Literal[
+    "not_requested",
+    "used",
+    "unavailable_not_configured",
+    "skipped_no_source",
+    "failed",
+    "rejected_out_of_bounds",
+]
+
+ANALYTICS_METRICS_BY_ENTITY: dict[str, tuple[str, ...]] = {
+    "channel": ("subscribers", "views", "reactions", "shares"),
+    "pack": ("views", "installs", "sends", "shares"),
+    "sticker": ("views", "sends", "shares"),
+}
+
+ANALYTICS_ENTITY_KEY_PATTERN = r"^[A-Za-z0-9_@.:-]+$"
+
+
+def normalize_utc_timestamp(value: str, field_name: str = "timestamp") -> str:
+    """Validate an explicit UTC ISO-8601 timestamp and normalize it to `YYYY-MM-DDTHH:MM:SSZ`."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be a non-empty explicit UTC timestamp.")
+    raw = value.strip()
+    if raw.endswith(("Z", "z")):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError as exc:
+        raise ValueError(f"{field_name} must be an ISO-8601 UTC timestamp.") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
+        raise ValueError(f"{field_name} must include an explicit UTC designator (Z or +00:00).")
+    return parsed.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class AnalyticsSnapshotInput(BaseModel):
+    """Single sanitized aggregate snapshot (no identity details, no file paths)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: AnalyticsSource
+    entity_type: AnalyticsEntityType
+    entity_key: str = Field(min_length=1, max_length=128, pattern=ANALYTICS_ENTITY_KEY_PATTERN)
+    semantics: AnalyticsSemantics
+    captured_at_utc: str
+    window_start_utc: str | None = None
+    window_end_utc: str | None = None
+    metrics: dict[str, int | None] = Field(default_factory=dict)
+
+    @field_validator("metrics", mode="before")
+    @classmethod
+    def _validate_metrics(cls, raw: Any, info: Any) -> dict[str, int]:
+        if raw is None:
+            return {}
+        if not isinstance(raw, dict):
+            raise ValueError("metrics must be a JSON object of non-negative integers.")
+        entity_type = info.data.get("entity_type")
+        allowed = ANALYTICS_METRICS_BY_ENTITY.get(str(entity_type or ""), ())
+        cleaned: dict[str, int] = {}
+        for key, value in raw.items():
+            if not isinstance(key, str) or key not in allowed:
+                raise ValueError(
+                    f"Unsupported metric '{key}' for entity_type '{entity_type}'. "
+                    f"Allowed: {', '.join(allowed) or 'none'}."
+                )
+            if value is None:
+                # Unknown/missing metrics stay missing; never coerced to zero.
+                continue
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise ValueError(f"Metric '{key}' must be a non-negative integer.")
+            if value < 0:
+                raise ValueError(f"Metric '{key}' must be a non-negative integer.")
+            cleaned[key] = int(value)
+        return cleaned
+
+    @model_validator(mode="after")
+    def _validate_times_and_windows(self) -> "AnalyticsSnapshotInput":
+        self.captured_at_utc = normalize_utc_timestamp(self.captured_at_utc, "captured_at_utc")
+        if self.semantics == "interval":
+            if not self.window_start_utc or not self.window_end_utc:
+                raise ValueError("interval snapshots require window_start_utc and window_end_utc.")
+            self.window_start_utc = normalize_utc_timestamp(
+                self.window_start_utc, "window_start_utc"
+            )
+            self.window_end_utc = normalize_utc_timestamp(self.window_end_utc, "window_end_utc")
+            if self.window_start_utc >= self.window_end_utc:
+                raise ValueError("window_start_utc must be earlier than window_end_utc.")
+        else:
+            if self.window_start_utc is not None or self.window_end_utc is not None:
+                raise ValueError("cumulative snapshots must not include window_start_utc/window_end_utc.")
+        return self
+
+
+class AnalyticsImportRequest(BaseModel):
+    """Transactional batch import of sanitized aggregate snapshots."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    snapshots: list[AnalyticsSnapshotInput] = Field(min_length=1, max_length=1000)
+
+
+class AnalyticsSnapshotOut(BaseModel):
+    """Stored aggregate snapshot with missing metrics explicitly reported as null."""
+
+    snapshot_id: int
+    source: AnalyticsSource
+    entity_type: AnalyticsEntityType
+    entity_key: str
+    semantics: AnalyticsSemantics
+    captured_at_utc: str
+    window_start_utc: str | None = None
+    window_end_utc: str | None = None
+    metrics: dict[str, int | None] = Field(default_factory=dict)
+    missing_metrics: list[str] = Field(default_factory=list)
+    content_hash: str = ""
+    imported_at: str = ""
+
+
+class AnalyticsImportItemResult(BaseModel):
+    """Per-snapshot import outcome."""
+
+    index: int
+    status: Literal["imported", "duplicate"]
+    snapshot_id: int | None = None
+    source: str
+    entity_type: str
+    entity_key: str
+    content_hash: str
+
+
+class AnalyticsImportResponse(BaseModel):
+    """Result of a transactional analytics snapshot import."""
+
+    ok: bool = True
+    imported_count: int = 0
+    duplicate_count: int = 0
+    items: list[AnalyticsImportItemResult] = Field(default_factory=list)
+
+
+class AnalyticsEntityAggregate(BaseModel):
+    """Aggregated read-only view for one stable entity key."""
+
+    entity_type: AnalyticsEntityType
+    entity_key: str
+    sources: list[str] = Field(default_factory=list)
+    snapshot_ids: list[int] = Field(default_factory=list)
+    snapshot_count: int = 0
+    latest_cumulative: AnalyticsSnapshotOut | None = None
+    latest_interval: AnalyticsSnapshotOut | None = None
+    interval_totals: dict[str, int | None] = Field(default_factory=dict)
+    latest_metrics: dict[str, int | None] = Field(default_factory=dict)
+    missing_metrics: list[str] = Field(default_factory=list)
+    latest_captured_at_utc: str | None = None
+
+
+class AnalyticsSuggestion(BaseModel):
+    """Auditable, read-only suggestion with verifiable evidence IDs."""
+
+    suggestion_id: str
+    origin: AnalyticsSuggestionOrigin
+    title: str
+    rationale: str
+    evidence_ids: list[str]
+    read_only: bool = True
+    applied: bool = False
+
+
+class AnalyticsQueryResponse(BaseModel):
+    """Read-only analytics query result with history, aggregates, and rule suggestions."""
+
+    generated_at_utc: str
+    items: list[AnalyticsSnapshotOut] = Field(default_factory=list)
+    total: int = 0
+    limit: int = 100
+    offset: int = 0
+    entities: list[AnalyticsEntityAggregate] = Field(default_factory=list)
+    suggestions: list[AnalyticsSuggestion] = Field(default_factory=list)
+
+
+class AnalyticsSuggestRequest(BaseModel):
+    """Read-only suggestion request; `use_ai=true` is the explicit user opt-in."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    use_ai: bool = False
+    entity_type: AnalyticsEntityType | None = None
+    entity_key: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=ANALYTICS_ENTITY_KEY_PATTERN,
+    )
+    source: AnalyticsSource | None = None
+
+
+class AnalyticsSuggestResponse(BaseModel):
+    """Suggestion response explicitly distinguishing deterministic rules from optional AI."""
+
+    mode: AnalyticsMode = "rules"
+    ai_requested: bool = False
+    ai_used: bool = False
+    ai_status: AnalyticsAIStatus = "not_requested"
+    model_used: str = "none"
+    message: str = ""
+    warnings: list[str] = Field(default_factory=list)
+    allowed_evidence_ids: list[str] = Field(default_factory=list)
+    suggestions: list[AnalyticsSuggestion] = Field(default_factory=list)
+    read_only: bool = True
+    applied: bool = False

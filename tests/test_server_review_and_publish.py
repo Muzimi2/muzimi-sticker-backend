@@ -164,7 +164,7 @@ def test_complete_a2_review_revision_and_restore_workflow(
     dk = fx["draft_key"]
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         # 1. List drafts & get detail
         r_list = client.get("/api/v1/drafts?artist=春也Haruya&status=draft&is_stale=false")
         assert r_list.status_code == 200
@@ -305,7 +305,7 @@ def test_ai_revise_copy_with_mocked_llm(
     monkeypatch.setattr(copy_reviser, "_call_gemini_copy_api", fake_gemini)
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         r = client.post(
             f"/api/v1/drafts/{dk}/revise-copy",
             json={"feedback": "语气更活泼一点", "apply": True},
@@ -377,7 +377,7 @@ def test_rebuild_preview_clears_stale_and_publish_guardrails(
     monkeypatch.setattr(TelegramBotClient, "send_message", fake_send_message)
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         # 1. Default publish is dry-run -> zero Telegram calls, warns about stale
         r_dry = client.post(f"/api/v1/drafts/{dk}/publish", json={})
         assert r_dry.status_code == 200
@@ -419,10 +419,33 @@ def test_rebuild_preview_clears_stale_and_publish_guardrails(
         assert after_rebuild["preview_config"]["max_tiles"] == 12
         assert after_rebuild["preview_config"]["pinned_item_keys"] == ["sid:101"]
 
-        # 5. Live publish (mocked TelegramBotClient) with execute=True, confirm=True -> succeeds & logs approved_published
-        r_pub = client.post(
+        # 5. Live publish (mocked TelegramBotClient) requires the exact fresh preflight id.
+        assert client.post(f"/api/v1/drafts/{dk}/publish", json={"execute": True, "confirm": True}).status_code == 409
+        dry_ok = client.post(f"/api/v1/drafts/{dk}/publish", json={})
+        assert dry_ok.json()["valid"]
+        preflight_id = dry_ok.json()["preflight_id"]
+        assert preflight_id
+        assert tg_calls == []
+
+        # Missing and wrong preflight ids are rejected without sending or consuming the approval.
+        r_missing = client.post(
             f"/api/v1/drafts/{dk}/publish",
             json={"execute": True, "confirm": True, "media_type": "animated"},
+        )
+        assert r_missing.status_code == 409
+        assert tg_calls == []
+        r_wrong = client.post(
+            f"/api/v1/drafts/{dk}/publish",
+            json={"execute": True, "confirm": True, "media_type": "animated",
+                  "preflight_id": "wrong-preflight-id"},
+        )
+        assert r_wrong.status_code == 409
+        assert tg_calls == []
+
+        r_pub = client.post(
+            f"/api/v1/drafts/{dk}/publish",
+            json={"execute": True, "confirm": True, "media_type": "animated",
+                  "preflight_id": preflight_id},
         )
         assert r_pub.status_code == 200
         pub_data = r_pub.json()
@@ -444,10 +467,24 @@ def test_rebuild_preview_clears_stale_and_publish_guardrails(
         )
         assert r_dup.status_code == 409
 
-        # 7. force=True allows explicit re-publish (text mode)
+        # 7. force=True allows explicit re-publish only with its own fresh preflight id;
+        # reusing the old preflight id is rejected.
+        dry_force = client.post(f"/api/v1/drafts/{dk}/publish", json={"media_type": "text", "force": True})
+        assert dry_force.json()["valid"]
+        force_preflight_id = dry_force.json()["preflight_id"]
+        assert force_preflight_id and force_preflight_id != preflight_id
+        assert len(tg_calls) == 1
+        r_reuse = client.post(
+            f"/api/v1/drafts/{dk}/publish",
+            json={"execute": True, "confirm": True, "media_type": "text", "force": True,
+                  "preflight_id": preflight_id},
+        )
+        assert r_reuse.status_code == 409
+        assert len(tg_calls) == 1
         r_force = client.post(
             f"/api/v1/drafts/{dk}/publish",
-            json={"execute": True, "confirm": True, "media_type": "text", "force": True},
+            json={"execute": True, "confirm": True, "media_type": "text", "force": True,
+                  "preflight_id": force_preflight_id},
         )
         assert r_force.status_code == 200
         assert r_force.json()["executed"] is True

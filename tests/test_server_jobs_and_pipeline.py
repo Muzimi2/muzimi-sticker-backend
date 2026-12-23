@@ -163,7 +163,7 @@ def test_all_five_pipeline_trigger_endpoints(
     )
 
     app = create_app(settings)
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         # 1. Stage 1: Collect (all 4 actions)
         for action, expected_key in (
             ("fetch-metadata", "fetched"),
@@ -337,7 +337,7 @@ def test_job_cancellation_and_crash_recovery(tmp_path: Path) -> None:
 
     app.state.job_manager.register_handler("convert", "convert", cancellable_gpu)
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         # 1. Lifespan startup must have called recover_interrupted_jobs()
         q_job = client.get("/api/v1/jobs/crashed_queued").json()
         r_job = client.get("/api/v1/jobs/crashed_running").json()
@@ -391,7 +391,7 @@ def test_sse_events_streaming_and_last_event_id_replay(tmp_path: Path) -> None:
 
     app.state.job_manager.register_handler("draft", "build", multi_step_handler)
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000)) as client:
         r = client.post("/api/v1/pipeline/draft/build", json={})
         assert r.status_code == 202
         job_id = r.json()["job_id"]
